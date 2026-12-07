@@ -40,9 +40,58 @@ function usePlayback(pollMs = 3000): [PlaybackState, () => void] {
   return [state, refresh];
 }
 
-async function control(op: "pause" | "resume" | "skip" | "stop", after: () => void) {
-  await callAction("vid:control", { op });
+async function control(
+  op: "pause" | "resume" | "skip" | "stop" | "volume",
+  after: () => void,
+  value?: number
+) {
+  await callAction("vid:control", value == null ? { op } : { op, value });
   after();
+}
+
+/** Volume slider: local while dragging, committed to the server on release. */
+function VolumeSlider({ volume }: { volume: number }) {
+  const [local, setLocal] = useState(volume);
+  useEffect(() => setLocal(volume), [volume]);
+  const commit = () => void control("volume", () => {}, local);
+  return (
+    <label
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        fontSize: tokens.fontSm,
+        color: tokens.textMuted,
+        marginLeft: "auto",
+      }}
+    >
+      <span aria-hidden="true">🔊</span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={local}
+        aria-label="Playback volume"
+        onChange={(e) => setLocal(Number(e.target.value))}
+        onMouseUp={commit}
+        onTouchEnd={commit}
+        onKeyUp={commit}
+        style={{ width: "120px", accentColor: tokens.accent }}
+      />
+      <span style={{ minWidth: "38px", textAlign: "right" }}>{local}%</span>
+    </label>
+  );
+}
+
+/** Ask for a URL and post it as /vid-watch — the same path a typed command takes. */
+function startWatchDialog() {
+  if (typeof window === "undefined") return;
+  const url = window.prompt("YouTube URL or search query:");
+  if (!url) return;
+  const store = getStore();
+  const channelId = store?.getState().selectedChannelId;
+  if (store && channelId != null) void store.actions.sendMessage(channelId, `/vid-watch ${url}`);
 }
 
 /** TOPBAR_RIGHT — live now-playing + inline controls. */
@@ -90,51 +139,70 @@ function QueueCard() {
 
 /** CHAT_ACTIONS — quick watch entry point. */
 function WatchButton() {
-  return (
-    <IconButton
-      icon={ICON}
-      title="Watch a YouTube video together (/vid-watch <url>)"
-      onClick={() => {
-        const url = typeof window !== "undefined" ? window.prompt("YouTube URL or search query:") : null;
-        const store = getStore();
-        const channelId = store?.getState().selectedChannelId;
-        if (url && store && channelId != null) {
-          void store.actions.sendMessage(channelId, `/vid-watch ${url}`);
-        }
-      }}
-    />
-  );
+  return <IconButton icon={ICON} title="Watch a YouTube video together (/vid-watch <url>)" onClick={startWatchDialog} />;
 }
 
-/** FULL_SCREEN — queue manager. */
+/** FULL_SCREEN — queue manager with real playback controls. */
 function QueueManager() {
   const [s, refresh] = usePlayback(4000);
+  const queued = Math.max(0, s.queueCount - (s.nowPlaying ? 1 : 0));
+
   return (
     <Panel title="Vid With Friends — Queue" icon={ICON}>
-      <Card title={s.nowPlaying ? "Now Playing" : "Idle"}>
+      <Card title={s.nowPlaying ? (s.isPaused ? "Paused" : "Now Playing") : "Idle"}>
         {s.nowPlaying ? (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: tokens.gap }}>
-              <StatusDot color={tokens.accent} pulse />
-              {s.nowPlaying.title}
-            </span>
-            <span style={{ display: "flex", gap: "8px" }}>
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: tokens.gap, minWidth: 0 }}>
+              <StatusDot color={s.isPaused ? "#e0a132" : tokens.accent} pulse={!s.isPaused} />
+              <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {s.nowPlaying.title}
+              </strong>
+              <span style={{ marginLeft: "auto", fontSize: tokens.fontSm, color: tokens.textMuted }}>
+                {formatDuration(s.nowPlaying.duration)}
+              </span>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "12px", flexWrap: "wrap" }}>
               <Button variant="ghost" onClick={() => control(s.isPaused ? "resume" : "pause", refresh)}>
-                {s.isPaused ? "Resume" : "Pause"}
+                {s.isPaused ? "▶ Resume" : "⏸ Pause"}
               </Button>
-              <Button variant="ghost" onClick={() => control("skip", refresh)}>Skip</Button>
-              <Button variant="danger" onClick={() => control("stop", refresh)}>Stop</Button>
+              <Button variant="ghost" onClick={() => control("skip", refresh)}>
+                ⏭ Skip
+              </Button>
+              <Button variant="danger" onClick={() => control("stop", refresh)}>
+                ⏹ Stop
+              </Button>
+              <VolumeSlider volume={s.volume} />
+            </div>
+          </>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-start" }}>
+            <span style={{ color: tokens.textMuted }}>
+              Nothing playing. Start a video without leaving the chat:
+            </span>
+            <Button variant="ghost" onClick={startWatchDialog}>
+              🎬 Watch a video
+            </Button>
+            <span style={{ fontSize: tokens.fontSm, color: tokens.textMuted }}>
+              Same as typing <code>/vid-watch &lt;url&gt;</code>.
             </span>
           </div>
-        ) : (
-          <span style={{ color: tokens.textMuted }}>Nothing playing. Use /vid-watch to start.</span>
         )}
       </Card>
-      <Card title={`Up Next (${Math.max(0, s.queueCount - 1)})`}>
-        <List items={s.upcoming.map((t) => <span>{t}</span>)} empty="Queue is empty." />
+
+      <Card title={`Up Next (${queued})`}>
+        <List items={s.upcoming.slice(0, 8).map((t) => <span>{t}</span>)} empty="Queue is empty." />
       </Card>
     </Panel>
   );
+}
+
+/** "213" -> "3:33" — duration comes from the queue item, not from playback progress. */
+function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const m = Math.floor(seconds / 60);
+  const sec = Math.floor(seconds % 60);
+  return `${m}:${String(sec).padStart(2, "0")}`;
 }
 
 /**

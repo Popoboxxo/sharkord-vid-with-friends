@@ -50,16 +50,23 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
   // Playback controls invoked from the topbar / full-screen UI.
   ctx.actions.register({
     name: "vid:control",
-    description: "Control playback: pause | resume | skip | stop.",
+    description: "Control playback: pause | resume | skip | stop | volume (value 0-100).",
     async executes(invoker: TInvokerContext, payload) {
       const ch = invoker.currentVoiceChannelId;
       if (!ch) return { error: "not_in_voice" };
-      const op = (payload as { op?: string } | undefined)?.op;
+      const p = payload as { op?: string; value?: number } | undefined;
+      const op = p?.op;
       switch (op) {
         case "pause": syncController.setPaused(ch, true); break;
         case "resume": syncController.setPaused(ch, false); break;
         case "skip": await syncController.skip(ch); break;
         case "stop": syncController.stop(ch); break;
+        case "volume": {
+          const raw = Number(p?.value);
+          if (!Number.isFinite(raw)) return { error: "invalid_value", value: p?.value };
+          syncController.setVolume(ch, Math.min(100, Math.max(0, Math.round(raw))));
+          break;
+        }
         default: return { error: "unknown_op", op };
       }
       return snapshot(ch);
