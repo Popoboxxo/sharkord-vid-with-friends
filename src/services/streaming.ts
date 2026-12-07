@@ -28,7 +28,8 @@ export const startStream = async (
   channelId: number,
   item: QueueItem,
   streamManager: StreamManager,
-  syncController: SyncController
+  syncController: SyncController,
+  startOffsetSeconds = 0
 ): Promise<void> => {
   try {
     const settings = resolveEffectiveSettings(ctx);
@@ -94,10 +95,12 @@ export const startStream = async (
       expectedDurationSeconds: item.duration,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "VIDEO"),
       waitForSyncStartSignal: syncStartSignal,
+      startOffsetSeconds,
       onPhaseChange: (phase) => phaseCallbackRef.fn?.(phase),
       onProgressTimeSeconds: (seconds) => {
         sync.videoProgressSeconds = seconds;
         sync.videoProgressUpdatedAtMs = Date.now();
+        syncController.reportProgress(channelId, seconds);
         collectDriftSample(ctx, sync);
       },
       loggers,
@@ -124,6 +127,7 @@ export const startStream = async (
       expectedDurationSeconds: item.duration,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "AUDIO"),
       waitForSyncStartSignal: syncStartSignal,
+      startOffsetSeconds,
       onProgressTimeSeconds: (seconds) => {
         sync.audioProgressSeconds = seconds;
         sync.audioProgressUpdatedAtMs = Date.now();

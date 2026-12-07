@@ -19,10 +19,35 @@ type ChannelSyncState = {
   isPlaying: boolean;
   isPaused: boolean;
   volume: number;
+  /** Last known playback position in seconds (0 when unknown). */
+  position: number;
+  /** Offset of the current ffmpeg input (0, or the seek target). Progress is added to it. */
+  positionBase: number;
+  /** User who started playback, null when nothing is running / unknown. */
+  hostUserId: number | null;
 };
 
 /** Function signature for starting a stream (injected dependency for testability) */
-export type StartStreamFn = (channelId: number, item: QueueItem) => Promise<void>;
+export type StartStreamFn = (channelId: number, item: QueueItem, startOffsetSeconds?: number) => Promise<void>;
+
+/** Restarts the pipeline at a given position; absent when the controller cannot seek. */
+export type SeekHandler = (channelId: number, positionSeconds: number) => void;
+
+export type SeekResult = {
+  ok: boolean;
+  position: number;
+  error?: "seek_unsupported";
+};
+
+/**
+ * Clamp a requested seek target to [0, duration].
+ * A non-positive duration means "unknown length", so only the lower bound applies.
+ */
+export const clampSeekSeconds = (value: number, duration: number): number => {
+  if (!Number.isFinite(value)) return 0;
+  const upper = Number.isFinite(duration) && duration > 0 ? duration : Number.POSITIVE_INFINITY;
+  return Math.min(upper, Math.max(0, value));
+};
 
 // ---- SyncController ----
 
@@ -30,10 +55,23 @@ export class SyncController {
   private readonly states = new Map<number, ChannelSyncState>();
   private readonly queueManager: QueueManager;
   private readonly startStream: StartStreamFn;
+  private seekHandler: SeekHandler | null = null;
+  /** Pending end-of-stream events to swallow, per channel (a seek kills the old pipeline). */
+  private readonly suppressedEnds = new Map<number, number>();
 
   constructor(queueManager: QueueManager, startStream: StartStreamFn) {
     this.queueManager = queueManager;
     this.startStream = startStream;
+  }
+
+  /** Register the (optional) seek capability. Without it seek() reports seek_unsupported. */
+  setSeekHandler(handler: SeekHandler | null): void {
+    this.seekHandler = handler;
+  }
+
+  /** Whether this controller can restart the pipeline at an arbitrary position. */
+  canSeek(): boolean {
+    return this.seekHandler !== null;
   }
 
   // ---- State accessors ----
@@ -68,6 +106,39 @@ export class SyncController {
     this.getOrCreateState(channelId).volume = Math.min(100, Math.max(0, volume));
   }
 
+  /** Last known playback position in seconds (0 when unknown). */
+  getPosition(channelId: number): number {
+    return this.getState(channelId).position;
+  }
+
+  /** Absolute position, e.g. after a seek or from a fresh snapshot. */
+  setPosition(channelId: number, seconds: number): void {
+    const state = this.getOrCreateState(channelId);
+    state.position = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+    state.positionBase = state.position;
+  }
+
+  /**
+   * Progress reported by the ffmpeg pipeline, relative to the current input.
+   * After a seek the input itself starts at the seek target, so the target is
+   * added back to keep the absolute position monotonic.
+   */
+  reportProgress(channelId: number, streamedSeconds: number): void {
+    if (!Number.isFinite(streamedSeconds)) return;
+    const state = this.getOrCreateState(channelId);
+    state.position = Math.max(0, state.positionBase + streamedSeconds);
+  }
+
+  /** User who started playback (null when nothing runs). */
+  getHostUserId(channelId: number): number | null {
+    return this.getState(channelId).hostUserId;
+  }
+
+  /** Record who started playback; null clears the host. */
+  setHostUserId(channelId: number, userId: number | null): void {
+    this.getOrCreateState(channelId).hostUserId = userId;
+  }
+
   // ---- Actions ----
 
   /**
@@ -81,6 +152,7 @@ export class SyncController {
     }
 
     this.setPlaying(channelId, true);
+    this.setPosition(channelId, 0);
     await this.startStream(channelId, current);
   }
 
@@ -92,10 +164,44 @@ export class SyncController {
     const next = this.queueManager.skip(channelId);
 
     if (next) {
+      this.setPosition(channelId, 0);
       await this.startStream(channelId, next);
     } else {
       this.setPlaying(channelId, false);
+      this.setHostUserId(channelId, null);
     }
+  }
+
+  /**
+   * Jump to a position in the current video.
+   *
+   * Needs a registered seek handler (the pipeline is restarted at the target);
+   * without one it returns `{ ok: false, error: "seek_unsupported" }` instead
+   * of throwing, so the client can show a disabled scrubber.
+   */
+  seek(channelId: number, seconds: number): SeekResult {
+    const current = this.queueManager.getCurrent(channelId);
+    const target = clampSeekSeconds(seconds, current?.duration ?? 0);
+    if (!this.seekHandler || !current) {
+      return { ok: false, position: this.getPosition(channelId), error: "seek_unsupported" };
+    }
+    this.seekHandler(channelId, target);
+    this.setPosition(channelId, target);
+    return { ok: true, position: target };
+  }
+
+  /**
+   * Restart the current video's pipeline at `seconds` (the seek handler's work).
+   * The position is set first so progress reported by the new pipeline is
+   * added to the seek target.
+   */
+  async restartAt(channelId: number, seconds: number): Promise<void> {
+    const current = this.queueManager.getCurrent(channelId);
+    if (!current) return;
+    // Killing the old pipeline fires its end handler; that must not advance the queue.
+    this.suppressedEnds.set(channelId, (this.suppressedEnds.get(channelId) ?? 0) + 1);
+    this.setPosition(channelId, seconds);
+    await this.startStream(channelId, current, seconds);
   }
 
   /**
@@ -103,15 +209,23 @@ export class SyncController {
    * Auto-advances to the next video if playing and not paused.
    */
   async onVideoEnded(channelId: number): Promise<void> {
+    const suppressed = this.suppressedEnds.get(channelId) ?? 0;
+    if (suppressed > 0) {
+      this.suppressedEnds.set(channelId, suppressed - 1);
+      return;
+    }
+
     const state = this.getState(channelId);
     if (!state.isPlaying || state.isPaused) return;
 
     const next = this.queueManager.skip(channelId);
 
     if (next) {
+      this.setPosition(channelId, 0);
       await this.startStream(channelId, next);
     } else {
       this.setPlaying(channelId, false);
+      this.setHostUserId(channelId, null);
     }
   }
 
@@ -121,6 +235,8 @@ export class SyncController {
   stop(channelId: number): void {
     this.setPlaying(channelId, false);
     this.setPaused(channelId, false);
+    this.setHostUserId(channelId, null);
+    this.setPosition(channelId, 0);
     this.queueManager.clear(channelId);
   }
 
@@ -143,6 +259,9 @@ export class SyncController {
       isPlaying: false,
       isPaused: false,
       volume: DEFAULT_SETTINGS.DEFAULT_VOLUME,
+      position: 0,
+      positionBase: 0,
+      hostUserId: null,
     };
   }
 
@@ -153,6 +272,9 @@ export class SyncController {
         isPlaying: false,
         isPaused: false,
         volume: DEFAULT_SETTINGS.DEFAULT_VOLUME,
+        position: 0,
+        positionBase: 0,
+        hostUserId: null,
       };
       this.states.set(channelId, state);
     }

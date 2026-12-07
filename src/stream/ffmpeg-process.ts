@@ -28,7 +28,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     streamType, sourceUrl, youtubeUrl, formatId, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     volume = 1, syncDelayMs = 0, debugEnabled = false, waitForDownloadComplete,
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
-    onProgressTimeSeconds, loggers, onPhaseChange, onEnd,
+    onProgressTimeSeconds, startOffsetSeconds, loggers, onPhaseChange, onEnd,
   } = options;
 
   const ffmpegPath = getFfmpegPath();
@@ -96,10 +96,12 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     ? buildVideoStreamArgs({
         inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
         realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
+        startOffsetSeconds,
       })
     : buildAudioStreamArgs({
         inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
         volume, syncDelayMs, realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
+        startOffsetSeconds,
       });
 
   return launchFfmpegStream({

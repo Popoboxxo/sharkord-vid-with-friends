@@ -122,17 +122,30 @@ export function Button({
 }
 
 /** Compact icon button for the CHAT_ACTIONS slot. */
-export function IconButton({ icon, title, onClick }: { icon: ReactNode; title?: string; onClick?: () => void }) {
+export function IconButton({
+  icon,
+  title,
+  onClick,
+  disabled,
+}: {
+  icon: ReactNode;
+  title?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
   return (
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
+      disabled={disabled}
       style={{
         background: "none",
         border: `1px solid ${tokens.border}`,
         borderRadius: tokens.radiusButton,
         color: tokens.text,
-        cursor: "pointer",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.5 : 1,
         padding: "4px 8px",
         fontSize: tokens.fontLg,
         lineHeight: 1,

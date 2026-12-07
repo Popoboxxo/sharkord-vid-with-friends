@@ -64,10 +64,16 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions): string[] => {
     realtimeReading = true,
     fullDownloadMode = false,
     debugEnabled = false,
+    startOffsetSeconds = 0,
   } = options;
   const bitrateNorm = normalizeBitrate(bitrate);
 
   const realtimeFlags = realtimeReading ? ["-re"] : [];
+
+  // Input-side -ss (before -i) seeks the demuxer, so decoding starts at the target.
+  const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
+    ? ["-ss", String(startOffsetSeconds)]
+    : [];
 
   let avSyncFlags: string[];
   if (fullDownloadMode) {
@@ -86,6 +92,7 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions): string[] => {
     "-hide_banner",
     "-loglevel", "info",
     ...realtimeFlags,
+    ...seekFlags,
     "-fflags", "+genpts",
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
@@ -118,8 +125,14 @@ export const buildAudioStreamArgs = (options: AudioStreamOptions): string[] => {
     inputPath, rtpHost, rtpPort, payloadType, ssrc, bitrate, volume, syncDelayMs = 0,
     realtimeReading = true,
     fullDownloadMode = false,
+    startOffsetSeconds = 0,
   } = options;
   const bitrateNorm = normalizeBitrate(bitrate);
+
+  // Input-side -ss (before -i) seeks the demuxer, so decoding starts at the target.
+  const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
+    ? ["-ss", String(startOffsetSeconds)]
+    : [];
 
   const filterGraph: string[] = [];
   if (volume !== 1) filterGraph.push(`volume=${volume}`);
@@ -145,6 +158,7 @@ export const buildAudioStreamArgs = (options: AudioStreamOptions): string[] => {
     "-hide_banner",
     "-loglevel", "info",
     ...realtimeFlags,
+    ...seekFlags,
     "-fflags", "+genpts",
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
