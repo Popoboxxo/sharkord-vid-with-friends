@@ -11,6 +11,7 @@ import { dirname } from "path";
 import { fileURLToPath } from "url";
 import { existsSync } from "fs";
 import type { ResolvedVideo } from "../queue/types";
+import { redactUrl, redactUrlsInText } from "../utils/log-redact";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -234,7 +235,8 @@ const runYtDlp = async (
   ]);
 
   if (stderr.trim()) {
-    loggers.error("[yt-dlp stderr]", stderr.trim());
+    // yt-dlp stderr can echo signed CDN URLs: redact before it reaches the log.
+    loggers.error("[yt-dlp stderr]", redactUrlsInText(stderr.trim()));
   }
   
   if (exitCode !== 0) {
@@ -273,7 +275,7 @@ export const resolveVideo = async (
 
   // REQ-027-A: Phase RESOLVING
   loggers.debug("[yt-dlp] Using binary:", ytDlpPath);
-  loggers.log("[Phase] RESOLVING — yt-dlp --dump-json started for:", sourceUrl.substring(0, 80));
+  loggers.log("[Phase] RESOLVING — yt-dlp --dump-json started for:", redactUrl(sourceUrl));
 
   // Use JSON mode for full metadata
   const jsonArgs = buildYtDlpArgs({

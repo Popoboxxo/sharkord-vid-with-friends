@@ -23,13 +23,13 @@ export async function createMediasoupProducers(
     enableSrtp: false,
   };
 
-  ctx.debug(`[stream:${channelId}] Creating Mediasoup transports on ${ip}...`);
+  ctx.logger.debug(`[stream:${channelId}] Creating Mediasoup transports on ${ip}...`);
 
   const audioTransport = await (router as any).createPlainTransport(transportOptions);
   const videoTransport = await (router as any).createPlainTransport(transportOptions);
 
-  ctx.log(`[stream:${channelId}] Audio transport created (port ${audioTransport.tuple?.localPort})`);
-  ctx.log(`[stream:${channelId}] Video transport created (port ${videoTransport.tuple?.localPort})`);
+  ctx.logger.log(`[stream:${channelId}] Audio transport created (port ${audioTransport.tuple?.localPort})`);
+  ctx.logger.log(`[stream:${channelId}] Video transport created (port ${videoTransport.tuple?.localPort})`);
 
   const audioProducer = await audioTransport.produce({
     kind: "audio",
@@ -75,8 +75,8 @@ export async function createMediasoupProducers(
     },
   });
 
-  ctx.log(`[stream:${channelId}] Audio producer created (SSRC: ${audioProducer.rtpParameters?.encodings?.[0]?.ssrc})`);
-  ctx.log(`[stream:${channelId}] Video producer created (SSRC: ${videoProducer.rtpParameters?.encodings?.[0]?.ssrc})`);
+  ctx.logger.log(`[stream:${channelId}] Audio producer created (SSRC: ${audioProducer.rtpParameters?.encodings?.[0]?.ssrc})`);
+  ctx.logger.log(`[stream:${channelId}] Video producer created (SSRC: ${videoProducer.rtpParameters?.encodings?.[0]?.ssrc})`);
 
   const rtpTargetHost = ip === "0.0.0.0" ? "127.0.0.1" : ip;
 

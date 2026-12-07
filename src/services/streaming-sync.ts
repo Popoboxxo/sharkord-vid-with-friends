@@ -99,7 +99,7 @@ export const collectDriftSample = (ctx: PluginContext, sync: StreamSyncContext):
 
     adaptiveAudioDelayMsByChannel.set(sync.channelId, adaptedDelay);
     sync.driftAdapted = true;
-    ctx.log(
+    ctx.logger.debug(
       `[stream:${sync.channelId}] [SYNC] Dynamic drift avg=${Math.round(avgDriftMs)}ms over ${sync.driftSamplesMs.length} samples; delay ${currentDelay}ms -> ${adaptedDelay}ms (target=${targetDelay}ms)`
     );
   }
@@ -107,11 +107,11 @@ export const collectDriftSample = (ctx: PluginContext, sync: StreamSyncContext):
 
 export const markTrackReady = (ctx: PluginContext, sync: StreamSyncContext, track: "VIDEO" | "AUDIO"): void => {
   sync.readyTrackCount += 1;
-  ctx.log(`[stream:${sync.channelId}] [SYNC] ${track} ready (${sync.readyTrackCount}/2)`);
+  ctx.logger.log(`[stream:${sync.channelId}] [SYNC] ${track} ready (${sync.readyTrackCount}/2)`);
   if (!sync.syncStartReleased && sync.readyTrackCount >= 2) {
     sync.syncStartReleased = true;
     sync.resolveSyncStart?.();
-    ctx.log(`[stream:${sync.channelId}] [SYNC] Start signal released for video+audio`);
+    ctx.logger.log(`[stream:${sync.channelId}] [SYNC] Start signal released for video+audio`);
   }
 };
 
@@ -140,13 +140,13 @@ export const handleTrackEnd = async (
     );
     const adaptedDelay = Math.max(MIN_AUDIO_DELAY_MS, Math.min(MAX_AUDIO_DELAY_MS, stepLimitedDelay));
     adaptiveAudioDelayMsByChannel.set(sync.channelId, adaptedDelay);
-    ctx.log(
+    ctx.logger.debug(
       `[stream:${sync.channelId}] [SYNC] Final drift avg=${Math.round(avgDriftMs)}ms over ${sync.driftSamplesMs.length} samples; delay ${sync.audioSyncDelayMs}ms -> ${adaptedDelay}ms (target=${targetDelay}ms)`
     );
   }
 
   if (endedTrack === "video" && !sync.audioEnded) {
-    ctx.error(`[stream:${sync.channelId}] Video ended before audio; forcing synchronized stop to avoid freeze/desync.`);
+    ctx.logger.error(`[stream:${sync.channelId}] Video ended before audio; forcing synchronized stop to avoid freeze/desync.`);
   }
 
   try {
@@ -160,10 +160,10 @@ export const handleTrackEnd = async (
     await new Promise<void>((resolve) => setTimeout(resolve, 200));
   }
 
-  ctx.log(`[stream:${sync.channelId}] Track ended (${endedTrack}), checking auto-advance`);
+  ctx.logger.log(`[stream:${sync.channelId}] Track ended (${endedTrack}), checking auto-advance`);
   try {
     await syncController.onVideoEnded(sync.channelId);
   } catch (e) {
-    ctx.error(`[stream:${sync.channelId}] Error handling process exit:`, e);
+    ctx.logger.error(`[stream:${sync.channelId}] Error handling process exit:`, e);
   }
 };

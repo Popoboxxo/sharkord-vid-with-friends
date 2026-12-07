@@ -58,7 +58,7 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | `/vid-resume` | — | Resume a paused video (only works when paused). |
 | `/vid-volume` | `<level>` (number) | Set the playback volume (0–100). Applies to the next video. |
 | `/vid-history` | — | Show the last 10 played videos in the channel. |
-| `/vid-debug-cache` | — | List debug cache files (video/audio) for inspection. Debug Mode must be enabled. |
+| `/vid-debug-cache` | — | List debug cache files (video/audio) for inspection. |
 | `/vid-bugreport` | `<description>` (string) | Create an anonymized GitHub issue with debug info and logs. |
 
 ## Settings
@@ -70,32 +70,33 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | **Audio Bitrate** | Number | `128` | Audio bitrate (kbps) for RTP streaming (e.g., 128, 192) |
 | **Default Volume** | Number | `75` | Default playback volume (0-100) |
 | **Full Download Mode** | Boolean | `false` | If enabled, wait for full video download before playback; if disabled, play during download |
-| **Debug Mode** | Boolean | `false` | Enable detailed logging for debugging stream lifecycle, ffmpeg, and yt-dlp (REQ-026) |
 
-### Debug Mode (REQ-026)
+### Debug Output (REQ-026)
 
-When enabled, the plugin outputs detailed logs for:
+There is no plugin-side debug switch. All diagnostics go through the SDK-2
+logger (`ctx.logger.log` / `ctx.logger.debug` / `ctx.logger.error`) and the
+Sharkord host decides what it keeps: every `debug` entry lands in the
+per-plugin log ring buffer (1000 entries) and the server console.
+
+Diagnostics cover:
 - Video resolution (yt-dlp queries and results)
 - Stream lifecycle (start, stop, auto-advance)
 - FFmpeg commands and exit codes
 - RTP transport setup (ports, SSRCs)
 - Queue operations (add, skip, remove)
-- User actions (play, pause, volume changes)
 
 **Usage:**
-1. Enable in plugin settings: `Debug Mode` → `true`
-2. Restart the voice channel or plugin
-3. Execute commands (e.g., `/vid-watch eggs`)
-4. Check Sharkord logs for `[DEBUG]` prefixed messages
+1. Execute commands (e.g., `/vid-watch eggs`)
+2. Check Sharkord logs (plugin log view or server console) for `debug` entries
+
+Signed CDN URLs are redacted before logging (origin + path + length only), so
+no stream tokens end up in the log.
 
 **Example Debug Output:**
 ```
-[DEBUG] [/vid-watch] User 42 requested: eggs in channel 3
-[DEBUG] [/vid-watch] Converted to search query: ytsearch:eggs
-[DEBUG] [/vid-watch] Starting playback immediately for channel 3
-[DEBUG:stream:3] [RTP Setup] Video: rtp://127.0.0.1:56802
-[DEBUG:stream:3] [RTP Setup] Audio: rtp://127.0.0.1:49369
-[DEBUG:stream:3] [FFmpeg Command] /path/to/ffmpeg -hide_banner ...
+[watch] Resolving: https://youtube.com/watch (39 chars, query keys redacted: v)
+[stream:3] [SYNC] VIDEO ready (1/2)
+[stream:3] [RTP Config] PT=96, SSRC=123456, dest=rtp://127.0.0.1:56802
 ```
 
 ## Tech Stack

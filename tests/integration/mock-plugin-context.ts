@@ -206,9 +206,11 @@ export const createMockRouter = (
 
 export type MockPluginContext = {
   path: string;
-  log: (...args: unknown[]) => void;
-  debug: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
+  logger: {
+    log: (...args: unknown[]) => void;
+    debug: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+  };
 
   /** All log entries recorded (for assertions) */
   logs: { level: "log" | "debug" | "error"; args: unknown[] }[];
@@ -289,14 +291,18 @@ export const createMockPluginContext = (): MockPluginContext => {
   const ctx: MockPluginContext = {
     path: "/mock/plugin/path",
 
-    log(...args: unknown[]) {
-      logs.push({ level: "log", args });
-    },
-    debug(...args: unknown[]) {
-      logs.push({ level: "debug", args });
-    },
-    error(...args: unknown[]) {
-      logs.push({ level: "error", args });
+    // Mirrors the SDK-2 surface: only the logger namespace exists, and it is
+    // the single sink the recorded `logs` array observes.
+    logger: {
+      log(...args: unknown[]) {
+        logs.push({ level: "log", args });
+      },
+      debug(...args: unknown[]) {
+        logs.push({ level: "debug", args });
+      },
+      error(...args: unknown[]) {
+        logs.push({ level: "error", args });
+      },
     },
     logs,
 

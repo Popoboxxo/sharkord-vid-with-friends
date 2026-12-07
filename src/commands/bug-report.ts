@@ -27,8 +27,10 @@ type PluginContextLike = {
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
-  log: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
+  logger: {
+    log: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+  };
   settings: {
     get: (key: string) => unknown;
   };
@@ -185,7 +187,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
         throw new Error("Please describe the problem: /vid-bugreport <description>");
       }
 
-      const settingKeys = ["videoBitrate", "audioBitrate", "defaultVolume", "syncMode", "fullDownloadMode", "debugMode"];
+      const settingKeys = ["videoBitrate", "audioBitrate", "defaultVolume", "syncMode", "fullDownloadMode"];
       const settings: Record<string, unknown> = {};
       for (const key of settingKeys) {
         settings[key] = ctx.settings.get(key) ?? "(not set)";
@@ -201,15 +203,15 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
 
       if (token?.trim()) {
         // With token: post full issue directly
-        ctx.log("[bugreport] Posting GitHub issue...");
+        ctx.logger.log("[bugreport] Posting GitHub issue...");
         try {
           const fullBody = buildFullBody(description, settingsBlock, version, recentLogs, errorLogs);
           const issueUrl = await postGitHubIssue(token.trim(), issueTitle, fullBody);
-          ctx.log(`[bugreport] Issue created: ${issueUrl}`);
+          ctx.logger.log(`[bugreport] Issue created: ${issueUrl}`);
           return { response: `Bug report submitted: ${issueUrl}` };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          ctx.error("[bugreport] Failed to post GitHub issue:", msg);
+          ctx.logger.error("[bugreport] Failed to post GitHub issue:", msg);
           throw new Error(`Could not create GitHub issue: ${msg}`);
         }
       }

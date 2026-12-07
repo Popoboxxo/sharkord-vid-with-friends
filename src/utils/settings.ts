@@ -25,9 +25,17 @@ export type PluginCommandDefinition<TArgs = void> = {
   executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
 };
 
+/**
+ * The logging surface this plugin codes against: the SDK-2 `logger` namespace.
+ * `ctx.log` / `ctx.debug` / `ctx.error` are deprecated aliases of the same
+ * functions (packages/plugin-sdk/src/index.ts) and are intentionally not part
+ * of this type anymore.
+ */
+export type PluginLogger = SharkordPluginContext["logger"];
+
 export type PluginContext = Pick<
   SharkordPluginContext,
-  "log" | "debug" | "error" | "events" | "voice" | "settings"
+  "logger" | "events" | "voice" | "settings"
 > & {
   commands: {
     // Method syntax on purpose: TS compares method parameters bivariantly, so
@@ -45,7 +53,6 @@ export type EffectivePluginSettings = {
   defaultVolume: number;
   syncMode: SyncMode;
   fullDownloadMode: boolean;
-  debugMode: boolean;
 };
 
 export type EffectiveSettingsSnapshot = {
@@ -54,7 +61,6 @@ export type EffectiveSettingsSnapshot = {
   defaultVolume: number;
   syncMode: SyncMode;
   fullDownloadMode: boolean;
-  debugMode: boolean;
 };
 
 // ---- State ----
@@ -125,9 +131,6 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
     if (key === "fullDownloadMode") {
       override.fullDownloadMode = parseBooleanSetting(value, false);
     }
-    if (key === "debugMode") {
-      override.debugMode = parseBooleanSetting(value, false);
-    }
   };
 
   if (typeof payload.key === "string" && "value" in payload) {
@@ -150,14 +153,12 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
   const rawDefaultVolume = Number(getSettingValue(ctx, "defaultVolume"));
   const rawSyncMode = getSettingValue(ctx, "syncMode");
   const rawFullDownloadMode = getSettingValue(ctx, "fullDownloadMode");
-  const rawDebugMode = getSettingValue(ctx, "debugMode");
 
   const resolvedVideoBitrate = runtimeSettingsOverrides.videoBitrate ?? rawVideoBitrate;
   const resolvedAudioBitrate = runtimeSettingsOverrides.audioBitrate ?? rawAudioBitrate;
   const resolvedDefaultVolume = runtimeSettingsOverrides.defaultVolume ?? rawDefaultVolume;
   const resolvedSyncMode = runtimeSettingsOverrides.syncMode ?? rawSyncMode;
   const resolvedFullDownloadMode = runtimeSettingsOverrides.fullDownloadMode ?? rawFullDownloadMode;
-  const resolvedDebugMode = runtimeSettingsOverrides.debugMode ?? rawDebugMode;
 
   const videoBitrateKbps = Number.isFinite(resolvedVideoBitrate)
     ? clampNumber(Number(resolvedVideoBitrate), 1000, 12000)
@@ -171,7 +172,6 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
 
   const syncMode: SyncMode = resolvedSyncMode === "client" ? "client" : "server";
   const fullDownloadMode = parseBooleanSetting(resolvedFullDownloadMode, false);
-  const debugMode = parseBooleanSetting(resolvedDebugMode, false);
 
   return {
     videoBitrateKbps,
@@ -179,7 +179,6 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
     defaultVolume,
     syncMode,
     fullDownloadMode,
-    debugMode,
   };
 };
 
@@ -189,7 +188,6 @@ export const toSettingsSnapshot = (effective: EffectivePluginSettings): Effectiv
   defaultVolume: effective.defaultVolume,
   syncMode: effective.syncMode,
   fullDownloadMode: effective.fullDownloadMode,
-  debugMode: effective.debugMode,
 });
 
 export const diffSettingsSnapshot = (
@@ -202,7 +200,6 @@ export const diffSettingsSnapshot = (
     "defaultVolume",
     "syncMode",
     "fullDownloadMode",
-    "debugMode",
   ];
 
   const changes: Array<{ key: keyof EffectiveSettingsSnapshot; from: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot]; to: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot] }> = [];
@@ -232,15 +229,15 @@ export const logSettingsSnapshot = (
     settings: currentSnapshot,
   };
 
-  ctx.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
-  ctx.log(
+  ctx.logger.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
+  ctx.logger.log(
     `[${PLUGIN_NAME}] [Settings:Readable]`,
-    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode} | debugMode=${effective.debugMode}`
+    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode}`
   );
 
   if (changes.length > 0) {
     const diffReadable = changes.map((entry) => `${entry.key}: ${String(entry.from)} -> ${String(entry.to)}`).join(" | ");
-    ctx.log(`[${PLUGIN_NAME}] [Settings:Changed]`, diffReadable);
+    ctx.logger.log(`[${PLUGIN_NAME}] [Settings:Changed]`, diffReadable);
   }
 
   return currentSnapshot;

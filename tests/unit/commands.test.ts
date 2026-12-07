@@ -7,6 +7,9 @@
  * Referenced by: REQ-001, REQ-006, REQ-007, REQ-008, REQ-010, REQ-011, REQ-012, REQ-013
  */
 import { describe, it, expect, beforeEach } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir as osTmpdir } from "os";
+import path from "path";
 import { QueueManager } from "../../src/queue/queue-manager";
 import { SyncController } from "../../src/sync/sync-controller";
 import { registerPlayCommand } from "../../src/commands/play";
@@ -387,13 +390,35 @@ describe("Commands", () => {
       expect(ctx.commands.registered.has("vid-debug-cache")).toBe(true);
     });
 
-    it("[REQ-033] should reject when debug mode is disabled", async () => {
+    it("[REQ-033] should list cached files without a debugMode gate", async () => {
+      // SDK 2: no plugin-side debug setting anymore; the command lists the
+      // cache directory whenever it exists.
+      const cacheDir = path.join(process.env.HOME ?? "", ".config", "sharkord", "vid-with-friends-cache");
+      mkdirSync(cacheDir, { recursive: true });
+      writeFileSync(path.join(cacheDir, "yt-dlp-video-test-1.bin"), "cache");
+
       registerDebugCacheCommand(ctx as never);
       const invoker = makeInvoker();
 
-      await expect(
-        ctx.commands.execute("vid-debug-cache", invoker, {})
-      ).rejects.toThrow("Debug Output is disabled");
+      const result = (await ctx.commands.execute("vid-debug-cache", invoker, {})) as { response: string };
+      expect(result.response).toContain("yt-dlp-video-test-1.bin");
+    });
+
+    it("[REQ-033] should reject when the cache directory does not exist", async () => {
+      const emptyHome = mkdtempSync(path.join(osTmpdir(), "vid-cache-"));
+      const previousHome = process.env.HOME;
+      process.env.HOME = emptyHome;
+      try {
+        registerDebugCacheCommand(ctx as never);
+        const invoker = makeInvoker();
+
+        await expect(
+          ctx.commands.execute("vid-debug-cache", invoker, {})
+        ).rejects.toThrow("Cache directory not found");
+      } finally {
+        process.env.HOME = previousHome;
+        rmSync(emptyHome, { recursive: true, force: true });
+      }
     });
   });
 });

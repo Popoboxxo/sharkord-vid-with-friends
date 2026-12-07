@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Logging now uses the Sharkord SDK-2 logger namespace (`ctx.logger.log`,
+  `ctx.logger.debug`, `ctx.logger.error`) exclusively; the deprecated flat
+  `ctx.log` / `ctx.debug` / `ctx.error` aliases are gone from the plugin's
+  context types and every call site
+- The plugin's own `debugMode` setting and its gate were removed: diagnostics
+  always go to `ctx.logger.debug` and the host does the filtering (a stale
+  `debugMode` value in the host DB is ignored). `/vid-debug-cache` no longer
+  requires the setting
+- Signed media/CDN URLs are redacted in logs (origin + path + length, query
+  keys only), including the yt-dlp/ffmpeg command lines
+
 ### Added
 
 - Host/viewer role model for the Vid panel: `vid:state` now returns `hostUserId`,
