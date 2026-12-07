@@ -18,6 +18,8 @@ import { getFfmpegPath } from "./ffmpeg-utils";
 export type ProbedVideoProfile = {
   profile?: string;
   level?: string | number;
+  width?: number;
+  height?: number;
 };
 
 /** ffprobe binary name for the platform. */
@@ -43,12 +45,12 @@ export const getFfprobePath = (): string => {
   return Bun.which(getFfprobeBinaryName()) ?? getFfprobeBinaryName();
 };
 
-/** Args for a profile/level probe of the first video stream. */
+/** Args for a profile/level/resolution probe of the first video stream. */
 export const buildFfprobeArgs = (inputPath: string, ffprobePath = "ffprobe"): string[] => [
   ffprobePath,
   "-v", "error",
   "-select_streams", "v:0",
-  "-show_entries", "stream=profile,level",
+  "-show_entries", "stream=profile,level,width,height",
   "-of", "json",
   inputPath,
 ];
@@ -75,8 +77,10 @@ export const parseFfprobeProfileOutput = (stdout: string): ProbedVideoProfile | 
     typeof stream["level"] === "string" || typeof stream["level"] === "number"
       ? (stream["level"] as string | number)
       : undefined;
+  const width = typeof stream["width"] === "number" ? stream["width"] : undefined;
+  const height = typeof stream["height"] === "number" ? stream["height"] : undefined;
   if (!profile && level === undefined) return null;
-  return { profile, level };
+  return { profile, level, width, height };
 };
 
 /**

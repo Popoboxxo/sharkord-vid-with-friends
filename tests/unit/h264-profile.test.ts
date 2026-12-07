@@ -9,8 +9,8 @@
  */
 import { describe, it, expect } from "bun:test";
 import {
-  BASELINE_31_PROFILE_LEVEL_ID,
   FALLBACK_PROFILE_LEVEL_ID,
+  baselineLevelIdcForResolution,
   normalizeLevelIdc,
   profileLevelId,
   profileLevelIdForMode,
@@ -97,15 +97,36 @@ describe("h264-profile", () => {
   });
 
   describe("profileLevelIdForMode", () => {
-    it("[REQ-002] transcode mode always declares Baseline 3.1", () => {
-      expect(profileLevelIdForMode("transcode", { profile: "High", level: 40 })).toBe(BASELINE_31_PROFILE_LEVEL_ID);
-      expect(profileLevelIdForMode("transcode", undefined)).toBe("42e01f");
+    it("[REQ-002] transcode mode declares Baseline at the level libx264 emits for the resolution", () => {
+      // Measured with the local ffmpeg: baseline libx264 picks the level from
+      // the frame size (360p→3.0, 720p→3.1, 1080p→4.0).
+      expect(profileLevelIdForMode("transcode", { width: 640, height: 360 })).toBe("42e01e");
+      expect(profileLevelIdForMode("transcode", { width: 1280, height: 720 })).toBe("42e01f");
+      expect(profileLevelIdForMode("transcode", { width: 1920, height: 1080 })).toBe("42e028");
+      // Unknown resolution keeps the documented fallback (High 4.0 source size).
+      expect(profileLevelIdForMode("transcode", undefined)).toBe("42e028");
     });
 
     it("[REQ-002] copy mode declares the probed source profile", () => {
       expect(profileLevelIdForMode("copy", { profile: "High", level: 40 })).toBe("640028");
       expect(profileLevelIdForMode("copy", { profile: "Baseline", level: 31 })).toBe("42e01f");
       expect(profileLevelIdForMode("copy", undefined)).toBe(FALLBACK_PROFILE_LEVEL_ID);
+    });
+  });
+
+  describe("baselineLevelIdcForResolution", () => {
+    it("[REQ-002] picks the smallest level that fits the frame size", () => {
+      expect(baselineLevelIdcForResolution(640, 360)).toBe(30);
+      expect(baselineLevelIdcForResolution(1280, 720)).toBe(31);
+      expect(baselineLevelIdcForResolution(1920, 1080)).toBe(40);
+      expect(baselineLevelIdcForResolution(1920, 1088)).toBe(40);
+      expect(baselineLevelIdcForResolution(2560, 1440)).toBe(42);
+    });
+
+    it("[REQ-002] returns 4.0 for a missing or invalid resolution", () => {
+      expect(baselineLevelIdcForResolution(undefined, undefined)).toBe(40);
+      expect(baselineLevelIdcForResolution(0, 1080)).toBe(40);
+      expect(baselineLevelIdcForResolution(1920, -1)).toBe(40);
     });
   });
 });

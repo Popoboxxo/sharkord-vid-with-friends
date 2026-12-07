@@ -22,7 +22,7 @@ describe("h264-probe", () => {
       expect(args[0]).toBe("/usr/bin/ffprobe");
       expect(args).toContain("-select_streams");
       expect(args[args.indexOf("-select_streams") + 1]).toBe("v:0");
-      expect(args[args.indexOf("-show_entries") + 1]).toBe("stream=profile,level");
+      expect(args[args.indexOf("-show_entries") + 1]).toBe("stream=profile,level,width,height");
       expect(args[args.indexOf("-of") + 1]).toBe("json");
       expect(args[args.length - 1]).toBe("/tmp/video.ts");
     });
@@ -36,7 +36,12 @@ describe("h264-probe", () => {
         streams: [{ profile: "High", width: 1920, height: 1080, level: 40 }],
       });
 
-      expect(parseFfprobeProfileOutput(stdout)).toEqual({ profile: "High", level: 40 });
+      expect(parseFfprobeProfileOutput(stdout)).toEqual({
+        profile: "High",
+        level: 40,
+        width: 1920,
+        height: 1080,
+      });
     });
 
     it("[REQ-002] parses a string level (level names)", () => {

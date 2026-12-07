@@ -67,12 +67,20 @@ describe("StreamManager", () => {
     const codec = produceCall.rtpParameters?.codecs?.[0];
 
     expect(codec?.mimeType).toBe("video/H264");
-    // Default mode is transcode (libx264 baseline): Baseline 3.1.
-    expect(codec?.parameters).toEqual({
-      "packetization-mode": 1,
-      "level-asymmetry-allowed": 1,
-      "profile-level-id": "42e01f",
-    });
+    expect(codec?.parameters?.["packetization-mode"]).toBe(1);
+    expect(codec?.parameters?.["level-asymmetry-allowed"]).toBe(1);
+    // Default mode is transcode (libx264 baseline) with no probed resolution:
+    // documented fallback is Baseline 4.0, NOT a hardcoded 42e01f.
+    expect(codec?.parameters?.["profile-level-id"]).toBe("42e028");
+
+    // With a probed 720p source the transcode level is 3.1:
+    const resources720 = await streamManager.createTransports(router, ip, undefined);
+    await streamManager.createProducers(router, resources720, { width: 1280, height: 720 });
+    const video720 = resources720.videoTransport as MockTransport;
+    const codec720 = ((video720.produceCalls[0] ?? {}) as {
+      rtpParameters?: { codecs?: Array<{ parameters?: Record<string, unknown> }> };
+    }).rtpParameters?.codecs?.[0];
+    expect(codec720?.parameters?.["profile-level-id"]).toBe("42e01f");
   });
 
   it("[REQ-002] should declare the source profile-level-id in copy mode (High 4.0)", async () => {

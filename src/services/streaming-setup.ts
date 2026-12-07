@@ -57,14 +57,15 @@ export const pickH264PayloadType = (
 };
 
 /**
- * Probe the downloaded video temp file and decide what the producer declares.
+ * Probe the source video and decide what the producer declares.
  *
- * `mode` is the pipeline mode: copy passes the source bitstream through, so
- * the probe result is used; transcode always yields Baseline 3.1 regardless of
- * the source.
+ * Both modes need the probe: copy declares the source SPS as-is, transcode
+ * needs the source resolution because libx264's baseline output level follows
+ * it (360p→3.0, 720p→3.1, 1080p→4.0) and a wrong level is as invisible-broken
+ * as a wrong profile. A failed probe falls back to High 4.0 and is logged.
  */
 export const resolveVideoCodecSource = async (
-  tempFilePath: string | undefined,
+  inputPath: string | undefined,
   mode: VideoPipelineMode,
   loggers: {
     log?: (...m: unknown[]) => void;
@@ -72,27 +73,24 @@ export const resolveVideoCodecSource = async (
     error?: (...m: unknown[]) => void;
   } = {}
 ): Promise<VideoCodecSource> => {
-  if (mode === "transcode") {
-    return { mode, profile: "baseline", level: 31 };
-  }
+  const probed = inputPath ? await probeVideoProfile(inputPath, loggers) : null;
 
-  const probed = tempFilePath ? await probeVideoProfile(tempFilePath, loggers) : null;
   if (!probed) {
     loggers.log?.(
       `[stream] WARNING: could not probe video profile from ${
-        tempFilePath ? path.basename(tempFilePath) : "input"
-      }; declaring fallback profile-level-id ${profileLevelId(undefined, undefined)}`
+        inputPath ? path.basename(inputPath) : "input"
+      }; declaring fallback profile-level-id ${profileLevelIdForMode(mode, undefined)}`
     );
-    return { mode, profile: "high", level: 40 };
+    return { mode };
   }
 
-  const declared = profileLevelId(probed.profile, probed.level);
+  const declared = profileLevelIdForMode(mode, probed);
   loggers.log?.(
     `[stream] Probed source video: profile=${probed.profile ?? "?"}, level=${
       probed.level ?? "?"
-    } → profile-level-id ${declared}`
+    }, ${probed.width ?? "?"}x${probed.height ?? "?"} → ${mode} declares profile-level-id ${declared}`
   );
-  return { mode, profile: probed.profile, level: probed.level };
+  return { mode, profile: probed.profile, level: probed.level, width: probed.width, height: probed.height };
 };
 
 /** Build the full H.264 codec parameters for the video producer. */
@@ -105,6 +103,8 @@ export const buildVideoCodecParams = (source: VideoCodecSource): {
   "profile-level-id": profileLevelIdForMode(source.mode ?? "transcode", {
     profile: source.profile,
     level: source.level,
+    width: source.width,
+    height: source.height,
   }),
 });
 

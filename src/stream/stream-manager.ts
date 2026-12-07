@@ -116,6 +116,8 @@ export class StreamManager {
     const profileLevelId = profileLevelIdForMode(mode, {
       profile: videoCodec.profile,
       level: videoCodec.level,
+      width: videoCodec.width,
+      height: videoCodec.height,
     });
 
     const audioPayloadType = this.getPayloadTypeFromRouter(router, AUDIO_CODEC.mimeType, AUDIO_CODEC.payloadType);

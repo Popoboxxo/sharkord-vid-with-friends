@@ -103,6 +103,10 @@ export type VideoCodecSource = {
   profile?: string;
   /** Source H.264 level as ffprobe reports it (e.g. 40 or "4.0"). */
   level?: string | number;
+  /** Source frame width, used to derive the libx264 transcode level. */
+  width?: number;
+  /** Source frame height, used to derive the libx264 transcode level. */
+  height?: number;
   /** Defaults to `transcode` (libx264 baseline). */
   mode?: VideoPipelineMode;
 };

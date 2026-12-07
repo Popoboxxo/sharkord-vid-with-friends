@@ -139,13 +139,52 @@ export const profileLevelIdsMatch = (
 /**
  * `profile-level-id` for the video producer, coupled to the pipeline mode.
  *
- * Transcode mode (libx264, `-profile:v baseline`) declares Baseline 3.1;
- * copy mode declares what the real bitstream carries.
+ * Transcode mode (libx264, `-profile:v baseline`) declares Baseline at the
+ * level libx264 actually emits for the source resolution: the encoder picks
+ * the level from resolution/framerate/bitrate (360p→3.0, 720p→3.1,
+ * 1080p→4.0), so a fixed 3.1 is wrong for anything above 720p. Copy mode
+ * declares what the real bitstream carries.
  */
 export const profileLevelIdForMode = (
   mode: "copy" | "transcode",
-  source: { profile?: string; level?: string | number } | undefined
+  source: { profile?: string; level?: string | number; width?: number; height?: number } | undefined
 ): string => {
-  if (mode === "transcode") return BASELINE_31_PROFILE_LEVEL_ID;
+  if (mode === "transcode") {
+    const levelIdc = baselineLevelIdcForResolution(source?.width, source?.height);
+    return profileLevelId("baseline", levelIdc);
+  }
   return profileLevelId(source?.profile, source?.level);
+};
+
+/**
+ * Frame sizes per H.264 level, for libx264's baseline output.
+ *
+ * Ordered smallest level first and checked with `<=`. Calibrated against the
+ * local ffmpeg: testsrc2 at 640x360 → level 3.0 (42c01e), 1280x720 → 3.1
+ * (42c01f), 1920x1080 → 4.0 (42c028). Level 3.0's frame limit is its
+ * 1620-macroblock MaxFS (720x576), so 720p lands on 3.1.
+ */
+const LEVEL_MAX_FRAME_PIXELS: Array<{ levelIdc: number; maxPixels: number }> = [
+  { levelIdc: 30, maxPixels: 720 * 576 },    // Level 3.0: MaxFS 1620 MB
+  { levelIdc: 31, maxPixels: 1280 * 720 },   // Level 3.1: 720p30
+  { levelIdc: 32, maxPixels: 1280 * 1024 },  // Level 3.2
+  { levelIdc: 40, maxPixels: 1920 * 1088 },  // Level 4.0: 1080p30
+  { levelIdc: 42, maxPixels: 2048 * 1088 },  // Level 4.2: 1080p60 / 2048x1080
+];
+
+/**
+ * Smallest H.264 level idc that fits a frame size, for libx264's baseline
+ * output. Returns level 4.0 when the resolution is unknown, matching the
+ * documented fallback (the measured 1080p source).
+ */
+export const baselineLevelIdcForResolution = (
+  width: number | undefined,
+  height: number | undefined
+): number => {
+  if (!width || !height || width <= 0 || height <= 0) return 40;
+  const pixels = width * height;
+  for (const { levelIdc, maxPixels } of LEVEL_MAX_FRAME_PIXELS) {
+    if (pixels <= maxPixels) return levelIdc;
+  }
+  return 42;
 };

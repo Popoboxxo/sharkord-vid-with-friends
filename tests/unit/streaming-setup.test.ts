@@ -73,11 +73,17 @@ describe("streaming-setup", () => {
 
   describe("buildVideoCodecParams", () => {
     it("[REQ-002] couples the declaration to the pipeline mode", () => {
+      // Transcode without a probed resolution: Baseline 4.0 fallback.
       expect(buildVideoCodecParams({ mode: "transcode" })).toEqual({
         "packetization-mode": 1,
         "level-asymmetry-allowed": 1,
-        "profile-level-id": "42e01f",
+        "profile-level-id": "42e028",
       });
+
+      // Transcode of a 720p source: libx264 baseline emits level 3.1.
+      expect(buildVideoCodecParams({ mode: "transcode", width: 1280, height: 720 })[
+        "profile-level-id"
+      ]).toBe("42e01f");
 
       expect(buildVideoCodecParams({ mode: "copy", profile: "High", level: 40 })).toEqual({
         "packetization-mode": 1,
@@ -87,27 +93,26 @@ describe("streaming-setup", () => {
     });
 
     it("[REQ-002] defaults to the transcode declaration", () => {
-      expect(buildVideoCodecParams({})["profile-level-id"]).toBe("42e01f");
+      expect(buildVideoCodecParams({})["profile-level-id"]).toBe("42e028");
     });
   });
 
   describe("resolveVideoCodecSource", () => {
-    it("[REQ-002] transcode mode always resolves to Baseline 3.1, without probing", async () => {
-      // A path that does not exist: transcode must not even try to probe.
-      const source = await resolveVideoCodecSource("/nonexistent/video.ts", "transcode");
-
-      expect(source).toEqual({ mode: "transcode", profile: "baseline", level: 31 });
-    });
-
-    it("[REQ-002] copy mode without a probeable input falls back to High 4.0 and logs a warning", async () => {
+    it("[REQ-002] without a probeable input falls back per mode and logs a warning", async () => {
       const logs: string[] = [];
-      const source = await resolveVideoCodecSource("/nonexistent/video.ts", "copy", {
+      const copy = await resolveVideoCodecSource("/nonexistent/video.ts", "copy", {
         log: (...m) => logs.push(m.map(String).join(" ")),
       });
 
-      expect(source.mode).toBe("copy");
-      expect(buildVideoCodecParams(source)["profile-level-id"]).toBe("640028");
+      expect(copy.mode).toBe("copy");
+      expect(buildVideoCodecParams(copy)["profile-level-id"]).toBe("640028");
       expect(logs.some((line) => line.includes("WARNING"))).toBe(true);
+
+      // Transcode with no probed resolution: Baseline 4.0, the encoder's level
+      // for a 1080p source.
+      expect(buildVideoCodecParams(await resolveVideoCodecSource(undefined, "transcode"))[
+        "profile-level-id"
+      ]).toBe("42e028");
     });
   });
 });
