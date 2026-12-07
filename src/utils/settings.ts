@@ -47,12 +47,20 @@ export type PluginContext = Pick<
 
 export type SyncMode = "server" | "client";
 
+/**
+ * Video pipeline mode: `transcode` re-encodes with libx264 (baseline), `copy`
+ * forwards the source H.264 untouched. The producer's declared
+ * `profile-level-id` is coupled to this (see src/stream/h264-profile.ts).
+ */
+export type VideoPipelineMode = "copy" | "transcode";
+
 export type EffectivePluginSettings = {
   videoBitrateKbps: number;
   audioBitrateKbps: number;
   defaultVolume: number;
   syncMode: SyncMode;
   fullDownloadMode: boolean;
+  videoPipelineMode: VideoPipelineMode;
 };
 
 export type EffectiveSettingsSnapshot = {
@@ -61,6 +69,7 @@ export type EffectiveSettingsSnapshot = {
   defaultVolume: number;
   syncMode: SyncMode;
   fullDownloadMode: boolean;
+  videoPipelineMode: VideoPipelineMode;
 };
 
 // ---- State ----
@@ -131,6 +140,9 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
     if (key === "fullDownloadMode") {
       override.fullDownloadMode = parseBooleanSetting(value, false);
     }
+    if (key === "videoPipelineMode") {
+      override.videoPipelineMode = value === "copy" ? "copy" : "transcode";
+    }
   };
 
   if (typeof payload.key === "string" && "value" in payload) {
@@ -159,6 +171,10 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
   const resolvedDefaultVolume = runtimeSettingsOverrides.defaultVolume ?? rawDefaultVolume;
   const resolvedSyncMode = runtimeSettingsOverrides.syncMode ?? rawSyncMode;
   const resolvedFullDownloadMode = runtimeSettingsOverrides.fullDownloadMode ?? rawFullDownloadMode;
+  const rawVideoPipelineMode = getSettingValue(ctx, "videoPipelineMode");
+  const resolvedVideoPipelineMode =
+    runtimeSettingsOverrides.videoPipelineMode ??
+    (rawVideoPipelineMode === "copy" ? "copy" : "transcode");
 
   const videoBitrateKbps = Number.isFinite(resolvedVideoBitrate)
     ? clampNumber(Number(resolvedVideoBitrate), 1000, 12000)
@@ -179,6 +195,7 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
     defaultVolume,
     syncMode,
     fullDownloadMode,
+    videoPipelineMode: resolvedVideoPipelineMode,
   };
 };
 
@@ -188,6 +205,7 @@ export const toSettingsSnapshot = (effective: EffectivePluginSettings): Effectiv
   defaultVolume: effective.defaultVolume,
   syncMode: effective.syncMode,
   fullDownloadMode: effective.fullDownloadMode,
+  videoPipelineMode: effective.videoPipelineMode,
 });
 
 export const diffSettingsSnapshot = (
@@ -200,6 +218,7 @@ export const diffSettingsSnapshot = (
     "defaultVolume",
     "syncMode",
     "fullDownloadMode",
+    "videoPipelineMode",
   ];
 
   const changes: Array<{ key: keyof EffectiveSettingsSnapshot; from: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot]; to: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot] }> = [];
@@ -232,7 +251,7 @@ export const logSettingsSnapshot = (
   ctx.logger.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
   ctx.logger.log(
     `[${PLUGIN_NAME}] [Settings:Readable]`,
-    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode}`
+    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode} | videoPipelineMode=${effective.videoPipelineMode}`
   );
 
   if (changes.length > 0) {

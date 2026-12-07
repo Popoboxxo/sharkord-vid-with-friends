@@ -19,7 +19,7 @@ import {
   adaptiveAudioDelayMsByChannel,
 } from "./streaming-state";
 import { createStreamSyncContext, markTrackReady, handleTrackEnd, collectDriftSample } from "./streaming-sync";
-import { createMediasoupProducers } from "./streaming-setup";
+import { createMediasoupProducers, resolveVideoCodecSource } from "./streaming-setup";
 import { monitorProducers, scheduleHealthCheck } from "./monitoring";
 import { queueManager } from "../utils/plugin-state";
 
@@ -52,8 +52,19 @@ export const startStream = async (
       throw new Error(`No Mediasoup router available for channel ${channelId}`);
     }
 
+    // The producer's profile-level-id must describe the bitstream actually sent:
+    // the source SPS in copy mode, the libx264 baseline target in transcode mode.
+    // Producers are created before ffmpeg (and thus before the temp file), so in
+    // copy mode the source input itself is probed with ffprobe.
+    const videoPipelineMode: "copy" | "transcode" = settings.videoPipelineMode;
+    const videoCodec = await resolveVideoCodecSource(item.streamUrl, videoPipelineMode, {
+      log: (m) => ctx.logger.log(m),
+      debug: (m) => ctx.logger.debug(m),
+      error: (m) => ctx.logger.error(m),
+    });
+
     const { audioTransport, videoTransport, audioProducer, videoProducer, rtpTargetHost } =
-      await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress);
+      await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress, videoCodec);
 
     const volume = syncController.getVolume(channelId);
     const normalizedVolume = normalizeVolume(volume);
@@ -88,6 +99,7 @@ export const startStream = async (
       payloadType: 96,
       ssrc: (videoProducer as any).rtpParameters?.encodings?.[0]?.ssrc || 1,
       bitrate: videoBitrate,
+      videoPipelineMode,
       // No plugin-side debug switch anymore: debug output goes through
       // logger.debug, and the host decides what it keeps.
       debugEnabled: true,

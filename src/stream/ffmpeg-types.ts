@@ -19,6 +19,11 @@ export type VideoStreamOptions = {
   debugEnabled?: boolean;
   /** Seek: start reading the input at this many seconds (input-side -ss). */
   startOffsetSeconds?: number;
+  /**
+   * Video pipeline: `copy` forwards the source H.264, `transcode` re-encodes
+   * with libx264 baseline. Defaults to `transcode`.
+   */
+  videoPipelineMode?: "copy" | "transcode";
 };
 
 export type AudioStreamOptions = {
@@ -89,6 +94,8 @@ export type SpawnFfmpegOptions = {
   onProgressTimeSeconds?: (seconds: number) => void;
   /** Seek: start reading the downloaded input at this many seconds. */
   startOffsetSeconds?: number;
+  /** Video pipeline: `copy` forwards the source H.264, `transcode` re-encodes. */
+  videoPipelineMode?: "copy" | "transcode";
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
   onEnd?: () => void;

@@ -111,6 +111,18 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       description: "Fully download before playback starts. [REQ-036]",
       defaultValue: false,
     },
+    {
+      key: "videoPipelineMode",
+      name: "Video-Pipeline",
+      type: "enum",
+      description:
+        "transcode = libx264 (Baseline 3.1, CPU-heavy); copy = H.264 passthrough with the producer declaring the source profile/level.",
+      defaultValue: "transcode",
+      options: [
+        { value: "transcode", label: "Transcode (libx264, Baseline)" },
+        { value: "copy", label: "Copy (Passthrough, Quell-Profil)" },
+      ],
+    },
     // Migration note: the plugin's own `debugMode` setting is gone. SDK 2
     // diagnostics always go through ctx.logger.debug and the host does the
     // filtering (no per-plugin setting needed). A stale `debugMode` row in the

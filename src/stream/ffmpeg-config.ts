@@ -118,6 +118,53 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions): string[] => {
 };
 
 /**
+ * Build ffmpeg args for forwarding video over RTP without re-encoding. (REQ-002)
+ *
+ * COPY MODE: the input from yt-dlp is already H.264. Re-encoding in real time
+ * drops frames on limited CPUs, so this remuxes the bitstream into RTP. The
+ * producer then has to declare the *source* profile/level (see
+ * `src/stream/h264-profile.ts`): mediasoup forwards RTP without decoding, but
+ * the browser receiving it does decode and drops a track whose declared
+ * profile contradicts its SPS without any visible error.
+ */
+export const buildVideoCopyArgs = (options: VideoStreamOptions): string[] => {
+  const {
+    inputPath, rtpHost, rtpPort, payloadType, ssrc,
+    realtimeReading = true,
+    startOffsetSeconds = 0,
+  } = options;
+
+  const realtimeFlags = realtimeReading ? ["-re"] : [];
+  const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
+    ? ["-ss", String(startOffsetSeconds)]
+    : [];
+
+  // Never force CFR on a copied bitstream: dropping/duplicating frames is only
+  // safe for an encoder that re-timestamps. Copy mode just aligns PTS.
+  const avSyncFlags = ["-fps_mode", "passthrough", "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "9999"];
+
+  return [
+    "-hide_banner",
+    "-loglevel", "info",
+    ...realtimeFlags,
+    ...seekFlags,
+    "-fflags", "+genpts",
+    "-probesize", "30000000",
+    "-analyzeduration", "30000000",
+    "-i", inputPath,
+    "-an",
+    ...avSyncFlags,
+    "-c:v", "copy",
+    // Annex-B is what RTP carries; the temp file may be MP4/TS.
+    "-bsf:v", "h264_mp4toannexb",
+    "-payload_type", String(payloadType),
+    "-ssrc", String(ssrc),
+    "-f", "rtp",
+    `rtp://${rtpHost}:${rtpPort}?pkt_size=1200`,
+  ];
+};
+
+/**
  * Build ffmpeg args for streaming audio via RTP directly from a source URL. (REQ-002, REQ-012)
  */
 export const buildAudioStreamArgs = (options: AudioStreamOptions): string[] => {
