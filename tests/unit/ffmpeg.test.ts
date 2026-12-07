@@ -9,6 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   buildVideoStreamArgs,
+  buildVideoCopyArgs,
   buildAudioStreamArgs,
   normalizeVolume,
   normalizeBitrate,
@@ -153,6 +154,69 @@ describe("ffmpeg", () => {
 
       expect(args).toContain("-loglevel");
       expect(args).toContain("info");
+    });
+  });
+
+  // --- REQ-002: Video RTP copy (passthrough) args ---
+
+  describe("buildVideoCopyArgs", () => {
+    it("[REQ-002] should copy the H.264 bitstream instead of re-encoding", () => {
+      const args = buildVideoCopyArgs({
+        inputPath: "/tmp/video.ts",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+      });
+
+      expect(args).toContain("-c:v");
+      expect(args[args.indexOf("-c:v") + 1]).toBe("copy");
+      expect(args).not.toContain("libx264");
+      // Annex-B conversion for RTP when the input container is MP4-style.
+      expect(args).toContain("-bsf:v");
+      expect(args[args.indexOf("-bsf:v") + 1]).toBe("h264_mp4toannexb");
+      expect(args).toContain("-f");
+      expect(args).toContain("rtp");
+      expect(args.some((a) => a.includes("127.0.0.1:40001"))).toBe(true);
+      expect(args).toContain("-payload_type");
+      expect(args).toContain("96");
+      expect(args).toContain("-ssrc");
+      expect(args).toContain("123456");
+      expect(args).toContain("-an");
+    });
+
+    it("[REQ-002] should never force CFR on a copied bitstream", () => {
+      const args = buildVideoCopyArgs({
+        inputPath: "/tmp/video.ts",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+      });
+
+      // Dropping/duplicating frames is only safe for an encoder that
+      // re-timestamps; a copied stream must pass timestamps through.
+      expect(args[args.indexOf("-fps_mode") + 1]).toBe("passthrough");
+      expect(args).not.toContain("cfr");
+      expect(args).toContain("-avoid_negative_ts");
+      expect(args[args.indexOf("-avoid_negative_ts") + 1]).toBe("make_zero");
+    });
+
+    it("[REQ-002] should pass an input-side seek when starting at an offset", () => {
+      const args = buildVideoCopyArgs({
+        inputPath: "/tmp/video.ts",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+        startOffsetSeconds: 42,
+      });
+
+      expect(args.indexOf("-ss")).toBeLessThan(args.indexOf("-i"));
+      expect(args[args.indexOf("-ss") + 1]).toBe("42");
     });
   });
 

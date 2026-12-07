@@ -82,3 +82,27 @@ export type ProducerResources = {
   audioPayloadType: number;
   videoPayloadType: number;
 };
+
+/**
+ * Which bitstream the RTP video producer will carry.
+ *
+ * - `copy`: ffmpeg passes the source H.264 through untouched (`-c:v copy`), so
+ *   the producer has to declare the source's own profile/level.
+ * - `transcode`: ffmpeg re-encodes with libx264 pinned to `-profile:v baseline`,
+ *   so the producer declares Baseline 3.1.
+ *
+ * The declaration and the pipeline mode have to stay coupled: a mismatch makes
+ * browsers drop the video track silently (srcObject attached, but
+ * videoWidth/videoHeight 0 and readyState 0).
+ */
+export type VideoPipelineMode = "copy" | "transcode";
+
+/** What the video producer has to declare about its bitstream. */
+export type VideoCodecSource = {
+  /** Source H.264 profile name as ffprobe reports it (e.g. "High"). */
+  profile?: string;
+  /** Source H.264 level as ffprobe reports it (e.g. 40 or "4.0"). */
+  level?: string | number;
+  /** Defaults to `transcode` (libx264 baseline). */
+  mode?: VideoPipelineMode;
+};

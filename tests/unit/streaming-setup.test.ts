@@ -1,0 +1,113 @@
+/**
+ * Unit tests for the video codec setup helpers used by the producer path:
+ * profile-aware payload type selection and the mode → declaration coupling.
+ *
+ * Referenced by: REQ-002
+ */
+import { describe, it, expect } from "bun:test";
+import {
+  buildVideoCodecParams,
+  pickH264PayloadType,
+  resolveVideoCodecSource,
+} from "../../src/services/streaming-setup";
+
+const h264Router = (entries: Array<{ pt: number; profileLevelId?: string }>) => ({
+  rtpCapabilities: {
+    codecs: [
+      ...entries.map((e) => ({
+        mimeType: "video/H264",
+        preferredPayloadType: e.pt,
+        clockRate: 90000,
+        parameters: {
+          "packetization-mode": 1,
+          ...(e.profileLevelId ? { "profile-level-id": e.profileLevelId } : {}),
+        },
+      })),
+      { mimeType: "audio/opus", preferredPayloadType: 111, clockRate: 48000, channels: 2 },
+    ],
+  },
+});
+
+describe("streaming-setup", () => {
+  describe("pickH264PayloadType", () => {
+    it("[REQ-002] prefers the H264 entry with the matching profile-level-id", () => {
+      const router = h264Router([
+        { pt: 100, profileLevelId: "42e01f" },
+        { pt: 101, profileLevelId: "640028" },
+        { pt: 102, profileLevelId: "4d001f" },
+      ]);
+
+      expect(pickH264PayloadType(router, "640028")).toBe(101);
+      expect(pickH264PayloadType(router, "42e01f")).toBe(100);
+    });
+
+    it("[REQ-002] matches despite differing constraint flags (same profile+level)", () => {
+      const router = h264Router([{ pt: 100, profileLevelId: "42e01f" }]);
+
+      // 42c01f = same profile (66) and level (31), different constraint flags.
+      expect(pickH264PayloadType(router, "42c01f")).toBe(100);
+    });
+
+    it("[REQ-002] warns with both values and uses the first entry when nothing matches", () => {
+      const router = h264Router([
+        { pt: 100, profileLevelId: "42e01f" },
+        { pt: 101, profileLevelId: "4d001f" },
+      ]);
+      const warnings: string[] = [];
+
+      const pt = pickH264PayloadType(router, "640028", { warn: (...m) => warnings.push(m.map(String).join(" ")) });
+
+      expect(pt).toBe(100);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("640028"); // declared
+      expect(warnings[0]).toContain("42e01f"); // offered
+      expect(warnings[0]).toContain("WARNING");
+    });
+
+    it("[REQ-002] falls back to PT 96 when the router has no H264 at all", () => {
+      const router = { rtpCapabilities: { codecs: [{ mimeType: "video/VP8", preferredPayloadType: 96 }] } };
+
+      expect(pickH264PayloadType(router, "640028")).toBe(96);
+    });
+  });
+
+  describe("buildVideoCodecParams", () => {
+    it("[REQ-002] couples the declaration to the pipeline mode", () => {
+      expect(buildVideoCodecParams({ mode: "transcode" })).toEqual({
+        "packetization-mode": 1,
+        "level-asymmetry-allowed": 1,
+        "profile-level-id": "42e01f",
+      });
+
+      expect(buildVideoCodecParams({ mode: "copy", profile: "High", level: 40 })).toEqual({
+        "packetization-mode": 1,
+        "level-asymmetry-allowed": 1,
+        "profile-level-id": "640028",
+      });
+    });
+
+    it("[REQ-002] defaults to the transcode declaration", () => {
+      expect(buildVideoCodecParams({})["profile-level-id"]).toBe("42e01f");
+    });
+  });
+
+  describe("resolveVideoCodecSource", () => {
+    it("[REQ-002] transcode mode always resolves to Baseline 3.1, without probing", async () => {
+      // A path that does not exist: transcode must not even try to probe.
+      const source = await resolveVideoCodecSource("/nonexistent/video.ts", "transcode");
+
+      expect(source).toEqual({ mode: "transcode", profile: "baseline", level: 31 });
+    });
+
+    it("[REQ-002] copy mode without a probeable input falls back to High 4.0 and logs a warning", async () => {
+      const logs: string[] = [];
+      const source = await resolveVideoCodecSource("/nonexistent/video.ts", "copy", {
+        log: (...m) => logs.push(m.map(String).join(" ")),
+      });
+
+      expect(source.mode).toBe("copy");
+      expect(buildVideoCodecParams(source)["profile-level-id"]).toBe("640028");
+      expect(logs.some((line) => line.includes("WARNING"))).toBe(true);
+    });
+  });
+});

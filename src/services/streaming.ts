@@ -19,7 +19,7 @@ import {
   adaptiveAudioDelayMsByChannel,
 } from "./streaming-state";
 import { createStreamSyncContext, markTrackReady, handleTrackEnd, collectDriftSample } from "./streaming-sync";
-import { createMediasoupProducers } from "./streaming-setup";
+import { createMediasoupProducers, resolveVideoCodecSource } from "./streaming-setup";
 import { monitorProducers, scheduleHealthCheck } from "./monitoring";
 import { queueManager } from "../utils/plugin-state";
 
@@ -33,17 +33,15 @@ export const startStream = async (
 ): Promise<void> => {
   try {
     const settings = resolveEffectiveSettings(ctx);
-    const debugMode = settings.debugMode;
     const loggers: FfmpegLoggers = {
-      log: (...m) => ctx.log(`[stream:${channelId}]`, ...m),
-      error: (...m) => ctx.error(`[stream:${channelId}]`, ...m),
-      debug: (...m) => {
-        if (debugMode) ctx.log(`[DEBUG:stream:${channelId}]`, ...m);
-        else ctx.debug(`[stream:${channelId}]`, ...m);
-      },
+      log: (...m) => ctx.logger.log(`[stream:${channelId}]`, ...m),
+      error: (...m) => ctx.logger.error(`[stream:${channelId}]`, ...m),
+      // SDK 2: diagnostics always go to the debug channel; the host does the
+      // filtering (no plugin-side debugMode gate anymore).
+      debug: (...m) => ctx.logger.debug(`[stream:${channelId}]`, ...m),
     };
 
-    ctx.log(`[stream:${channelId}] Starting RTP stream: ${item.title}`);
+    ctx.logger.log(`[stream:${channelId}] Starting RTP stream: ${item.title}`);
     streamManager.cleanup(channelId);
 
     const voiceActions = resolveVoiceActions(ctx);
@@ -54,8 +52,19 @@ export const startStream = async (
       throw new Error(`No Mediasoup router available for channel ${channelId}`);
     }
 
+    // The producer's profile-level-id must describe the bitstream actually sent:
+    // the source SPS in copy mode, the libx264 baseline target in transcode mode.
+    // Producers are created before ffmpeg (and thus before the temp file), so in
+    // copy mode the source input itself is probed with ffprobe.
+    const videoPipelineMode: "copy" | "transcode" = settings.videoPipelineMode;
+    const videoCodec = await resolveVideoCodecSource(item.streamUrl, videoPipelineMode, {
+      log: (m) => ctx.logger.log(m),
+      debug: (m) => ctx.logger.debug(m),
+      error: (m) => ctx.logger.error(m),
+    });
+
     const { audioTransport, videoTransport, audioProducer, videoProducer, rtpTargetHost } =
-      await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress);
+      await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress, videoCodec);
 
     const volume = syncController.getVolume(channelId);
     const normalizedVolume = normalizeVolume(volume);
@@ -65,15 +74,15 @@ export const startStream = async (
 
     const lastMode = lastStreamModeMsByChannel.get(channelId);
     if (lastMode !== undefined && lastMode !== fullDownloadMode) {
-      ctx.log(`[stream:${channelId}] [SYNC] Mode changed — resetting adaptive audio delay`);
+      ctx.logger.log(`[stream:${channelId}] [SYNC] Mode changed — resetting adaptive audio delay`);
       adaptiveAudioDelayMsByChannel.delete(channelId);
     }
     lastStreamModeMsByChannel.set(channelId, fullDownloadMode);
     const audioSyncDelayMs = getAdaptiveAudioDelayMs(channelId, fullDownloadMode);
 
-    ctx.log(`[stream:${channelId}] Settings: volume=${volume}%, videoBitrate=${videoBitrate}, audioBitrate=${audioBitrate}, fullDownloadMode=${fullDownloadMode}`);
-    ctx.log(`[stream:${channelId}] [SYNC] Audio delay compensation: ${audioSyncDelayMs}ms`);
-    if (debugMode) debugLogFormattedSettings(ctx, settings);
+    ctx.logger.log(`[stream:${channelId}] Settings: volume=${volume}%, videoBitrate=${videoBitrate}, audioBitrate=${audioBitrate}, fullDownloadMode=${fullDownloadMode}`);
+    ctx.logger.log(`[stream:${channelId}] [SYNC] Audio delay compensation: ${audioSyncDelayMs}ms`);
+    debugLogFormattedSettings(ctx, settings);
 
     const sync = createStreamSyncContext(channelId, fullDownloadMode, audioSyncDelayMs);
     const syncStartSignal = new Promise<void>((resolve) => { sync.resolveSyncStart = resolve; });
@@ -90,7 +99,10 @@ export const startStream = async (
       payloadType: 96,
       ssrc: (videoProducer as any).rtpParameters?.encodings?.[0]?.ssrc || 1,
       bitrate: videoBitrate,
-      debugEnabled: debugMode,
+      videoPipelineMode,
+      // No plugin-side debug switch anymore: debug output goes through
+      // logger.debug, and the host decides what it keeps.
+      debugEnabled: true,
       waitForDownloadComplete: fullDownloadMode,
       expectedDurationSeconds: item.duration,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "VIDEO"),
@@ -105,7 +117,7 @@ export const startStream = async (
       },
       loggers,
       onEnd: async () => {
-        ctx.log(`[stream:${channelId}] Video ffmpeg ended`);
+        ctx.logger.log(`[stream:${channelId}] Video ffmpeg ended`);
         await handleTrackEnd(ctx, sync, "video", streamManager, syncController);
       },
     });
@@ -122,7 +134,7 @@ export const startStream = async (
       bitrate: audioBitrate,
       volume: normalizedVolume,
       syncDelayMs: audioSyncDelayMs,
-      debugEnabled: debugMode,
+      debugEnabled: true,
       waitForDownloadComplete: fullDownloadMode,
       expectedDurationSeconds: item.duration,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "AUDIO"),
@@ -135,7 +147,7 @@ export const startStream = async (
       },
       loggers,
       onEnd: async () => {
-        ctx.log(`[stream:${channelId}] Audio ffmpeg ended`);
+        ctx.logger.log(`[stream:${channelId}] Audio ffmpeg ended`);
         await handleTrackEnd(ctx, sync, "audio", streamManager, syncController);
       },
     });
@@ -155,7 +167,7 @@ export const startStream = async (
     sync.ffmpegVideoProcRef = ffmpegVideoProc;
     sync.ffmpegAudioProcRef = ffmpegAudioProc;
 
-    ctx.log(`[stream:${channelId}] ffmpeg spawned (video PID: ${ffmpegVideoProc.process.pid}, audio PID: ${ffmpegAudioProc.process.pid})`);
+    ctx.logger.log(`[stream:${channelId}] ffmpeg spawned (video PID: ${ffmpegVideoProc.process.pid}, audio PID: ${ffmpegAudioProc.process.pid})`);
 
     const preparationTitle = `⏳ Wird vorbereitet… — ${item.title}`;
     const streamHandle = voiceActions.createStream({
@@ -181,10 +193,9 @@ export const startStream = async (
       router: router as any,
       videoTempFile: ffmpegVideoProc.tempFilePath,
       audioTempFile: ffmpegAudioProc.tempFilePath,
-      debugEnabled: debugMode,
     });
 
-    if (debugMode) {
+    {
       const avTimer = setInterval(() => {
         if (!streamManager.isActive(channelId)) { clearInterval(avTimer); return; }
         const vPts = ffmpegVideoProc.getLastPtsSeconds();
@@ -192,9 +203,9 @@ export const startStream = async (
         if (vPts === 0 && aPts === 0) return;
         const driftMs = Math.round((aPts - vPts) * 1000);
         if (Math.abs(driftMs) > 40) {
-          ctx.log(`[stream:${channelId}] [av-sync] WARNING: AV drift ${driftMs}ms`);
+          ctx.logger.error(`[stream:${channelId}] [av-sync] WARNING: AV drift ${driftMs}ms`);
         } else {
-          ctx.log(`[stream:${channelId}] [av-sync] drift=${driftMs}ms`);
+          ctx.logger.debug(`[stream:${channelId}] [av-sync] drift=${driftMs}ms`);
         }
       }, 5000);
     }
@@ -203,12 +214,12 @@ export const startStream = async (
       expectedDurationSeconds: item.duration ?? 0,
       loggers,
       onPrematureExit: async (retryCount) => {
-        ctx.error(`[stream:${channelId}] [watchdog] Premature exit — retry ${retryCount}`);
+        ctx.logger.error(`[stream:${channelId}] [watchdog] Premature exit — retry ${retryCount}`);
         streamManager.cleanup(channelId);
         try { await syncController.play(channelId); } catch (e) { /* */ }
       },
       onFatalExit: () => {
-        ctx.error(`[stream:${channelId}] [watchdog] FATAL: stream died after max retries`);
+        ctx.logger.error(`[stream:${channelId}] [watchdog] FATAL: stream died after max retries`);
         queueManager.skip(channelId);
         streamManager.cleanup(channelId);
         syncController.setPlaying(channelId, false);
@@ -221,13 +232,13 @@ export const startStream = async (
 
     setTimeout(() => {
       if (!streamManager.isActive(channelId) || streamingDetected) return;
-      ctx.error(`[stream:${channelId}] ⚠ Stream preparation timeout after 30s`);
+      ctx.logger.error(`[stream:${channelId}] ⚠ Stream preparation timeout after 30s`);
       try { streamHandle.update({ title: `⚠ Vorbereitung dauert — ${item.title}` }); } catch { /* */ }
     }, 30_000);
 
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    ctx.error(`[startStream] FATAL ERROR for channel ${channelId}:`, msg);
+    ctx.logger.error(`[startStream] FATAL ERROR for channel ${channelId}:`, msg);
     streamManager.cleanup(channelId);
     syncController.stop(channelId);
     throw new Error(`Stream startup failed: ${msg}`);

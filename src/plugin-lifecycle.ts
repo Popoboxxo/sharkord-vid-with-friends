@@ -48,7 +48,7 @@ import { startStream } from "./services/streaming";
 let settingsWatcher: ReturnType<typeof setInterval> | null = null;
 
 export const onLoad = async (ctx: PluginContext): Promise<void> => {
-  ctx.log(`[${PLUGIN_NAME}] Loading...`);
+  ctx.logger.log(`[${PLUGIN_NAME}] Loading...`);
 
   setSettingsAccessor(null);
   setRuntimeSettingsOverrides({});
@@ -62,7 +62,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   // only this wiring owns both the stream manager and the start function.
   sc.setSeekHandler((channelId, positionSeconds) => {
     void sc.restartAt(channelId, positionSeconds).catch((err: unknown) => {
-      ctx.error(`[seek] Failed to restart stream at ${positionSeconds}s:`, err);
+      ctx.logger.error(`[seek] Failed to restart stream at ${positionSeconds}s:`, err);
     });
   });
 
@@ -112,12 +112,21 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       defaultValue: false,
     },
     {
-      key: "debugMode",
-      name: "Debug-Ausgabe aktivieren",
-      type: "boolean",
-      description: "Enables detailed logging for debugging. [REQ-026]",
-      defaultValue: false,
+      key: "videoPipelineMode",
+      name: "Video-Pipeline",
+      type: "enum",
+      description:
+        "transcode = libx264 (Baseline 3.1, CPU-heavy); copy = H.264 passthrough with the producer declaring the source profile/level.",
+      defaultValue: "transcode",
+      options: [
+        { value: "transcode", label: "Transcode (libx264, Baseline)" },
+        { value: "copy", label: "Copy (Passthrough, Quell-Profil)" },
+      ],
     },
+    // Migration note: the plugin's own `debugMode` setting is gone. SDK 2
+    // diagnostics always go through ctx.logger.debug and the host does the
+    // filtering (no per-plugin setting needed). A stale `debugMode` row in the
+    // host DB is simply ignored.
     {
       key: "githubToken",
       name: "GitHub Token (for bug reports)",
@@ -145,6 +154,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   const settingsAwareCtx = {
     ...ctx,
     settings: { get: (key: string) => getSettingValue(ctx, key) },
+    logger: ctx.logger,
   };
   registerDebugCacheCommand(settingsAwareCtx);
   registerBugReportCommand(settingsAwareCtx);
@@ -168,11 +178,11 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
 
   ctx.events.on("voice:runtime_closed", handleVoiceRuntimeClosed(ctx));
 
-  ctx.log(`[${PLUGIN_NAME}] Loaded successfully.`);
+  ctx.logger.log(`[${PLUGIN_NAME}] Loaded successfully.`);
 };
 
 export const onUnload = (ctx: UnloadPluginContext): void => {
-  ctx.log(`[${PLUGIN_NAME}] Unloading...`);
+  ctx.logger.log(`[${PLUGIN_NAME}] Unloading...`);
 
   setSettingsAccessor(null);
   setRuntimeSettingsOverrides({});
@@ -182,5 +192,5 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
   streamManager.cleanupAll();
   syncController.cleanupAll();
 
-  ctx.log(`[${PLUGIN_NAME}] Unloaded.`);
+  ctx.logger.log(`[${PLUGIN_NAME}] Unloaded.`);
 };

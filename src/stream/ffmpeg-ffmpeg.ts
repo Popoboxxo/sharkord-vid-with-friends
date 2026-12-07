@@ -3,6 +3,7 @@
  */
 
 import { parseFfmpegDurationToSeconds, parseProgressTimeToSeconds } from "./ffmpeg-utils";
+import { redactCommand } from "../utils/log-redact";
 import type { FfmpegLoggers, SpawnedProcess } from "./ffmpeg-types";
 
 export function launchFfmpegStream(options: {
@@ -20,19 +21,20 @@ export function launchFfmpegStream(options: {
   ytDlpProc: ReturnType<typeof Bun.spawn> | null;
 }): SpawnedProcess {
   const {
-    ffmpegPath, args, tag, loggers, debugEnabled, fullDownloadModePassed,
+    ffmpegPath, args, tag, loggers, fullDownloadModePassed,
     onProgressTimeSeconds, expectedDurationSeconds, onPhaseChange, onEnd,
     cleanup, ytDlpProc,
   } = options;
 
-  if (debugEnabled) {
-    if (fullDownloadModePassed) {
-      loggers.debug(`[${tag}]`, "[av-sync] Full-download mode: vsync=0, avoid_negative_ts=make_zero, async=1 active");
-    } else {
-      loggers.debug(`[${tag}]`, "[av-sync] Streaming mode: vsync=cfr, async=1, max_muxing_queue_size=9999 active");
-    }
-    loggers.debug(`[${tag}]`, "[FFmpeg cmd]", ffmpegPath, ...args);
+  // Diagnostics always reach the host through logger.debug; the host decides
+  // what it keeps (SDK 2, no plugin-side debug switch).
+  if (fullDownloadModePassed) {
+    loggers.debug(`[${tag}]`, "[av-sync] Full-download mode: vsync=0, avoid_negative_ts=make_zero, async=1 active");
+  } else {
+    loggers.debug(`[${tag}]`, "[av-sync] Streaming mode: vsync=cfr, async=1, max_muxing_queue_size=9999 active");
   }
+  // Inputs are temp files or signed CDN URLs: never print them verbatim.
+  loggers.debug(`[${tag}]`, "[FFmpeg cmd]", ...redactCommand([ffmpegPath, ...args]));
 
   const proc = Bun.spawn({
     cmd: [ffmpegPath, ...args],

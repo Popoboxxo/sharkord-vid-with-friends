@@ -12,6 +12,7 @@ import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { QueueManager } from "../queue/queue-manager";
 import type { SyncController } from "../sync/sync-controller";
 import { isYouTubeUrl, resolveVideo } from "../stream/yt-dlp";
+import { redactUrl } from "../utils/log-redact";
 
 type PluginContextLike = {
   commands: {
@@ -22,9 +23,11 @@ type PluginContextLike = {
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
-  log: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
-  debug: (...args: unknown[]) => void;
+  logger: {
+    log: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+    debug: (...args: unknown[]) => void;
+  };
 };
 
 export const registerPlayCommand = (
@@ -75,15 +78,15 @@ export const registerPlayCommand = (
         ).actions?.voice?.join;
         if (typeof joinFn === "function") {
           await Promise.resolve(joinFn(channelId));
-          ctx.log(`[watch] Bot joined channel ${channelId}`);
+          ctx.logger.log(`[watch] Bot joined channel ${channelId}`);
         }
       } catch (joinErr) {
         const joinErrorMsg = joinErr instanceof Error ? joinErr.message : String(joinErr);
-        ctx.error(`[watch] Failed to join voice channel:`, joinErrorMsg);
+        ctx.logger.error(`[watch] Failed to join voice channel:`, joinErrorMsg);
         throw new Error(`Bot could not join the voice channel — check permissions. (${joinErrorMsg})`);
       }
 
-      ctx.log(`[watch] Resolving: ${sourceUrl}`);
+      ctx.logger.log(`[watch] Resolving: ${sourceUrl}`);
 
       // REQ-046/UX: Resolve and stream entirely in background — return immediately so the user
       // gets instant feedback without waiting 5–15s for yt-dlp to resolve the video.
@@ -91,20 +94,21 @@ export const registerPlayCommand = (
         let resolved;
         try {
           resolved = await resolveVideo(sourceUrl, {
-            log: (...m) => ctx.log(...m),
-            debug: (...m) => ctx.debug(...m),
-            error: (...m) => ctx.error(...m),
+            log: (...m) => ctx.logger.log(...m),
+            debug: (...m) => ctx.logger.debug(...m),
+            error: (...m) => ctx.logger.error(...m),
           });
-          ctx.log(`[watch] Resolved: "${resolved.title}" (${resolved.duration}s)`);
-          ctx.debug(`[watch] Video URL: ${resolved.streamUrl.substring(0, 100)}...`);
-          ctx.debug(`[watch] Audio URL: ${resolved.audioUrl.substring(0, 100)}...`);
+          ctx.logger.log(`[watch] Resolved: "${resolved.title}" (${resolved.duration}s)`);
+          // CDN URLs are signed/tokenized: log lengths and host only, never the query.
+          ctx.logger.debug(`[watch] Video URL: ${redactUrl(resolved.streamUrl)}`);
+          ctx.logger.debug(`[watch] Audio URL: ${redactUrl(resolved.audioUrl)}`);
         } catch (err) {
-          ctx.error(`[watch] Failed to resolve video:`, err);
+          ctx.logger.error(`[watch] Failed to resolve video:`, err);
           return;
         }
 
         if (!resolved.streamUrl) {
-          ctx.error(`[watch] No stream URL found for: ${sourceUrl}`);
+          ctx.logger.error(`[watch] No stream URL found for: ${sourceUrl}`);
           return;
         }
 
@@ -130,7 +134,7 @@ export const registerPlayCommand = (
 
         syncController.play(channelId).catch((err: unknown) => {
           const errorMsg = err instanceof Error ? err.message : String(err);
-          ctx.error(`[watch] Failed to start stream:`, errorMsg);
+          ctx.logger.error(`[watch] Failed to start stream:`, errorMsg);
           queueManager.remove(channelId, 1);
         });
       })();

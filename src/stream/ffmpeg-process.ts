@@ -12,7 +12,7 @@ import {
   inferTempExtension,
   buildTempFilePath,
 } from "./ffmpeg-utils";
-import { buildVideoStreamArgs, buildAudioStreamArgs } from "./ffmpeg-config";
+import { buildVideoStreamArgs, buildVideoCopyArgs, buildAudioStreamArgs } from "./ffmpeg-config";
 import { createYtDlpState, cleanupTempFile, spawnYtDlpDownload } from "./ffmpeg-download";
 import { waitForCompleteDownload, waitForProgressiveBuffer } from "./ffmpeg-buffer";
 import { launchFfmpegStream } from "./ffmpeg-ffmpeg";
@@ -28,7 +28,8 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     streamType, sourceUrl, youtubeUrl, formatId, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     volume = 1, syncDelayMs = 0, debugEnabled = false, waitForDownloadComplete,
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
-    onProgressTimeSeconds, startOffsetSeconds, loggers, onPhaseChange, onEnd,
+    onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
+    loggers, onPhaseChange, onEnd,
   } = options;
 
   const ffmpegPath = getFfmpegPath();
@@ -92,12 +93,15 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   }
 
   const fullDownloadModePassed = !useDirectVideoInput ? true : waitForFullDownload;
+  const videoArgsOptions = {
+    inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
+    realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
+    startOffsetSeconds,
+  };
   const args = streamType === "video"
-    ? buildVideoStreamArgs({
-        inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
-        realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
-        startOffsetSeconds,
-      })
+    ? (videoPipelineMode === "copy"
+        ? buildVideoCopyArgs(videoArgsOptions)
+        : buildVideoStreamArgs(videoArgsOptions))
     : buildAudioStreamArgs({
         inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
         volume, syncDelayMs, realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,

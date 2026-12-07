@@ -6,6 +6,7 @@ import path from "path";
 import { existsSync, unlinkSync } from "fs";
 import { shouldCleanupDownloadedData, buildDebugCacheFileName, getDebugCacheDir } from "./ffmpeg-utils";
 import { buildYtDlpDownloadCmd } from "./ffmpeg-config";
+import { redactCommand } from "../utils/log-redact";
 import type { FfmpegLoggers } from "./ffmpeg-types";
 
 export type YtDlpDownloadState = {
@@ -121,9 +122,9 @@ export function spawnYtDlpDownload(
     loggers.log(`[${tag}]`, `Fallback: downloading from CDN URL (${sourceUrl.length} chars)`);
   }
 
-  if (debugEnabled) {
-    loggers.debug(`[${tag}]`, "[yt-dlp cmd full]", ytDlpCmd.join(" "));
-  }
+  // `debugEnabled` still controls the temp-file retention (REQ-037) and the
+  // verbose yt-dlp flag; the loggers below always write through `debug`.
+  loggers.debug(`[${tag}]`, "[yt-dlp cmd full]", redactCommand(ytDlpCmd).join(" "));
 
   state.stderrText = "";
   state.exitCode = null;

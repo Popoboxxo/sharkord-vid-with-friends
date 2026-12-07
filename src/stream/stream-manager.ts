@@ -10,12 +10,15 @@ import type {
   ProducerResources,
   RouterLike,
   ChannelStreamResources,
+  VideoCodecSource,
+  VideoPipelineMode,
 } from "../types/stream";
 import type { WatchdogOptions } from "./stream-watchdog";
-import { AUDIO_CODEC, VIDEO_CODEC } from "../utils/constants";
+import { AUDIO_CODEC, VIDEO_CODEC, VIDEO_CODEC_PARAMS } from "../utils/constants";
 import { unlinkSync, existsSync } from "fs";
 import { StreamWatchdog } from "./stream-watchdog";
 import { sweepOrphanedTempFiles } from "../utils/temp-cleanup";
+import { profileLevelIdForMode, profileLevelIdsMatch } from "./h264-profile";
 
 export * from "../types/stream";
 export { StreamWatchdog } from "./stream-watchdog";
@@ -98,14 +101,30 @@ export class StreamManager {
 
   /**
    * Create audio and video producers on the transports. (REQ-002)
+   *
+   * `videoCodec` carries the profile/level of the source bitstream (from
+   * ffprobe) and the pipeline mode; omitting it keeps the transcode defaults
+   * (libx264 baseline).
    */
   async createProducers(
     router: RouterLike,
-    transports: TransportResources
+    transports: TransportResources,
+    videoCodec: VideoCodecSource = {}
   ): Promise<ProducerResources> {
     const { audioTransport, videoTransport, audioSsrc, videoSsrc } = transports;
+    const mode: VideoPipelineMode = videoCodec.mode ?? "transcode";
+    const profileLevelId = profileLevelIdForMode(mode, {
+      profile: videoCodec.profile,
+      level: videoCodec.level,
+    });
+
     const audioPayloadType = this.getPayloadTypeFromRouter(router, AUDIO_CODEC.mimeType, AUDIO_CODEC.payloadType);
-    const videoPayloadType = this.getPayloadTypeFromRouter(router, VIDEO_CODEC.mimeType, VIDEO_CODEC.payloadType);
+    const videoPayloadType = this.getPayloadTypeFromRouter(
+      router,
+      VIDEO_CODEC.mimeType,
+      VIDEO_CODEC.payloadType,
+      profileLevelId
+    );
 
     const [audioProducer, videoProducer] = await Promise.all([
       audioTransport.produce({
@@ -133,9 +152,8 @@ export class StreamManager {
               payloadType: videoPayloadType,
               clockRate: VIDEO_CODEC.clockRate,
               parameters: {
-                "packetization-mode": 1,
-                "level-asymmetry-allowed": 1,
-                "profile-level-id": "42e01f",
+                ...VIDEO_CODEC_PARAMS,
+                "profile-level-id": profileLevelId,
               },
               rtcpFeedback: [
                 { type: "nack" },
@@ -152,10 +170,51 @@ export class StreamManager {
     return { audioProducer, videoProducer, audioPayloadType, videoPayloadType };
   }
 
-  private getPayloadTypeFromRouter(router: RouterLike, mimeType: string, fallback: number): number {
+  /**
+   * Pick the router payload type for a codec.
+   *
+   * For H.264 the router usually offers several entries that differ only in
+   * their `profile-level-id` parameter. Picking by mimeType alone can select an
+   * entry whose profile the bitstream cannot satisfy, so `profileLevelId` (the
+   * declaration we are about to send) is matched against each candidate's
+   * parameters first. When nothing matches, the first H.264 entry is used and a
+   * warning names both values: this exact mismatch is what made a black video
+   * with no error in the log possible.
+   */
+  private getPayloadTypeFromRouter(
+    router: RouterLike,
+    mimeType: string,
+    fallback: number,
+    profileLevelId?: string
+  ): number {
     const codecs = router.rtpCapabilities?.codecs ?? [];
-    const match = codecs.find((codec) => codec.mimeType?.toLowerCase() === mimeType.toLowerCase());
-    return match?.preferredPayloadType ?? fallback;
+    const matchingMime = codecs.filter(
+      (codec) => codec.mimeType?.toLowerCase() === mimeType.toLowerCase()
+    );
+    if (matchingMime.length === 0) return fallback;
+
+    if (profileLevelId) {
+      const exact = matchingMime.find((codec) =>
+        profileLevelIdsMatch(
+          typeof codec.parameters?.["profile-level-id"] === "string"
+            ? (codec.parameters["profile-level-id"] as string)
+            : undefined,
+          profileLevelId
+        )
+      );
+      if (exact?.preferredPayloadType !== undefined) return exact.preferredPayloadType;
+
+      const first = matchingMime[0];
+      console.warn(
+        `[stream] WARNING: no router ${mimeType} codec matches profile-level-id ${profileLevelId}; ` +
+          `using the first entry (PT ${first?.preferredPayloadType}, profile-level-id ${
+            String(first?.parameters?.["profile-level-id"] ?? "none")
+          }). The client may drop the video track.`
+      );
+      return first?.preferredPayloadType ?? fallback;
+    }
+
+    return matchingMime[0]?.preferredPayloadType ?? fallback;
   }
 
   /**

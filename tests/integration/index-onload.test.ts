@@ -105,13 +105,29 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(parsed.settings).toHaveProperty("defaultVolume");
     expect(parsed.settings).toHaveProperty("syncMode");
     expect(parsed.settings).toHaveProperty("fullDownloadMode");
-    expect(parsed.settings).toHaveProperty("debugMode");
 
     // Readable companion log should also be present
     const readableLog = ctx.logs.find(
       (l) => l.level === "log" && l.args.some((a) => typeof a === "string" && a.includes("[Settings:Readable]"))
     );
     expect(readableLog).toBeDefined();
+
+    onUnload(ctx as never);
+  });
+
+  it("[REQ-026] should route every log call through ctx.logger and no longer register debugMode", async () => {
+    const ctx = createMockPluginContext();
+
+    await onLoad(ctx as never);
+
+    // The deprecated flat aliases are gone from the context the plugin expects:
+    // everything goes through the logger namespace.
+    expect((ctx as Record<string, unknown>).log).toBeUndefined();
+    expect((ctx as Record<string, unknown>).debug).toBeUndefined();
+    expect((ctx as Record<string, unknown>).error).toBeUndefined();
+
+    const defs = ctx.settings.registeredDefinitions;
+    expect(defs.find((d) => d.key === "debugMode")).toBeUndefined();
 
     onUnload(ctx as never);
   });
@@ -126,10 +142,11 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(handlers).toBeDefined();
     expect(handlers!.size).toBeGreaterThan(0);
 
-    // Simulate a settings change event
+    // Simulate a settings change event (debugMode no longer exists: SDK 2
+    // diagnostics always run through ctx.logger.debug and the host filters).
     const logCountBefore = ctx.logs.length;
     ctx.settings.set("fullDownloadMode", true);
-    ctx.events.emit("setting:set", { key: "debugMode", value: true });
+    ctx.events.emit("setting:set", { key: "fullDownloadMode", value: true });
     const logCountAfter = ctx.logs.length;
 
     // Should have logged at least structured + readable settings logs
@@ -151,7 +168,6 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(structuredPayload.settings).toHaveProperty("defaultVolume");
     expect(structuredPayload.settings).toHaveProperty("syncMode");
     expect(structuredPayload.settings).toHaveProperty("fullDownloadMode", true);
-    expect(structuredPayload.settings).toHaveProperty("debugMode");
     expect(Array.isArray(structuredPayload.changed)).toBe(true);
 
     const changedReadable = ctx.logs.slice(logCountBefore).find(
