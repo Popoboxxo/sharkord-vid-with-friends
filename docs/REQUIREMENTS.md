@@ -243,22 +243,24 @@ Beim Wechsel zwischen Full-Download-Modus und Streaming-Modus MUSS der gespeiche
 
 ---
 
-## REQ-051 — Plattform-Migration auf Sharkord/SDK 0.0.16
+## REQ-051 — Plattform-Migration auf Sharkord/SDK 0.0.33
 
 **Priorität:** Must
-**Status:** Offen
+**Status:** Implementiert (SDK 2)
 
-Das Repository MUSS vollständig auf Sharkord `v0.0.16` und die überarbeitete SDK-Version `0.0.16` migriert werden, inklusive Laufzeit-, Docker-, Agenten- und Dokumentationsbezügen.
+Das Repository MUSS auf Sharkord `v0.0.33` und die SDK-Version `0.0.33` (SDK 2) migriert sein, inklusive Laufzeit-, Docker-, Agenten- und Dokumentationsbezügen.
 
-- REQ-051-A: Der Dev-Stack MUSS `sharkord/sharkord:v0.0.16` verwenden
-- REQ-051-B: Die Plugin-Metadaten und Entwicklungsabhängigkeiten MÜSSEN `@sharkord/plugin-sdk` und `@sharkord/shared` auf Version `0.0.16` referenzieren
-- REQ-051-C: Nutzer- und Entwicklerdokumentation MUSS Sharkord `>= 0.0.16` als Mindestversion ausweisen
-- REQ-051-D: Agenten-Anleitungen (`.github/agents` und `.claude/agents`) MÜSSEN die Zielplattform konsistent als SDK `0.0.16` beschreiben
+- REQ-051-A: Der Dev-Stack MUSS `ghcr.io/sharkord/sharkord:v0.0.33` verwenden
+- REQ-051-B: Die Plugin-Metadaten und Entwicklungsabhängigkeiten MÜSSEN `@sharkord/plugin-sdk` und `@sharkord/shared` auf Version `0.0.33` referenzieren
+- REQ-051-C: Nutzer- und Entwicklerdokumentation MUSS Sharkord `>= 0.0.33` als Mindestversion ausweisen
+- REQ-051-D: Agenten-Anleitungen (`.github/agents` und `.claude/agents`) MÜSSEN die Zielplattform konsistent als SDK `0.0.33` beschreiben, sofern solche Verzeichnisse existieren
 - REQ-051-E: Die Migration MUSS in einer dedizierten Conclusions-Datei nachvollziehbar dokumentiert werden (Dateien, Änderungen, Validierung)
+
+> Historisch: Ursprünglich war REQ-051 auf Sharkord/SDK `0.0.16` formuliert; diese Zielversion ist überholt und nicht mehr geprüft.
 
 ---
 
-## REQ-052 — Voice-Action API-Kompatibilität für Sharkord 0.0.16
+## REQ-052 — Voice-Action API-Kompatibilität (historisch: Sharkord 0.0.16)
 
 **Priorität:** Must
 **Status:** Implementiert

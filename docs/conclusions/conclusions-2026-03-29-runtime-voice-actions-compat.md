@@ -1,5 +1,7 @@
 # Conclusions — 2026-03-29 — Runtime Fix: Voice-Actions API-Kompatibilität (Sharkord 0.0.16)
 
+> **Historische Notiz:** Bezieht sich auf Sharkord `0.0.16`; dieser Stand ist überholt und nicht mehr geprüft (aktuell: Sharkord `v0.0.33`, SDK 2).
+
 ## Kontext
 
 Beim manuellen `vid-watch`-Start trat nach erfolgreichem Resolve ein Runtime-Abbruch auf:

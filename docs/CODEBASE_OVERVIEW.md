@@ -384,7 +384,7 @@ Sie dokumentiert reale Funktionen, Signaturen, Laufzeitflüsse und REQ-Zuordnung
 
 Alle Commands registrieren über `ctx.commands.register(...)`.
 
-**Sharkord v0.0.16 API:** Alle `executes()`-Handler geben `{ response: string }` zurück — kein plain string. Error-Fälle werfen `new Error("...")` (wird von Sharkord als sichtbare Fehlermeldung an den User weitergegeben).
+**Command-Response-Format (am Code geprüft, Stand SDK 2):** Gemischt. Die meisten `executes()`-Handler geben einen plain `string` zurück (`play`, `queue`, `skip`, `remove`, `stop`, `nowplaying`, `history`, `pause`, `resume`, `volume`); `bug-report.ts` und `debug_cache.ts` geben `{ response: string }` zurück. Error-Fälle werfen `new Error("...")`.
 
 - `registerPlayCommand(ctx, queueManager, syncController)` in `play.ts`
   - `/vid-watch <query>`
@@ -451,7 +451,7 @@ Alle Commands registrieren über `ctx.commands.register(...)`.
   - Liest Logs aus `~/.config/sharkord/logs/combined.log` + `error.log`
   - Anonymisiert User-IDs, IP-Adressen, CDN-URLs vor der Ausgabe
   - GitHub Issue URL wird mit URLSearchParams kodiert, Body auf `PREFILLED_BODY_MAX = 1800` Zeichen begrenzt
-  - Gibt immer `{ response: string }` zurück (Sharkord v0.0.16 API)
+  - Gibt in allen Pfaden `{ response: string }` zurück (Abweichung vom plain-string-Format der übrigen Commands)
   - **REQ:** REQ-041
 
 ---

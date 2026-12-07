@@ -119,14 +119,13 @@ YouTube URL
 
 ---
 
-## Sharkord v0.0.16 — Kompatibilitätsstatus
+## Sharkord v0.0.33 — Kompatibilitätsstatus
 
-Diese Sektion dokumentiert den aktuellen Zielstand für Sharkord `v0.0.16` und SDK `0.0.16`.
+Diese Sektion dokumentiert den aktuellen Zielstand für Sharkord `v0.0.33` und SDK `0.0.33` (SDK 2).
 
-- Dev-Docker-Stack nutzt `sharkord/sharkord:v0.0.16`
-- Plugin-Dev-Abhängigkeiten referenzieren `@sharkord/plugin-sdk@0.0.16` und `@sharkord/shared@0.0.16`
-- Command-Response-Vertrag bleibt `{ response: string }`
-- Dokumentation und Agent-Playbooks wurden auf den Zielstand `0.0.16` angehoben
+- Dev-Docker-Stack nutzt `ghcr.io/sharkord/sharkord:v0.0.33` (`docker-compose.dev.yml`)
+- Plugin-Dev-Abhängigkeiten referenzieren `@sharkord/plugin-sdk@0.0.33` und `@sharkord/shared@0.0.33` (`package.json`)
+- Command-Handler geben überwiegend plain `string` zurück; nur `bug-report.ts` und `debug_cache.ts` liefern `{ response: string }` (Stand: am Code geprüft)
 
 ## Sharkord v0.0.15 — Breaking Changes & Migrationsnotes (Historisch)
 
