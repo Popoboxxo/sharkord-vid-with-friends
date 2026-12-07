@@ -21,6 +21,7 @@ import { registerDebugCacheCommand } from "./commands/debug_cache";
 import { registerBugReportCommand } from "./commands/bug-report";
 
 import { DEFAULT_SETTINGS, PLUGIN_NAME } from "./utils/constants";
+import type { UnloadPluginContext } from "@sharkord/plugin-sdk";
 import type { PluginContext } from "./utils/settings";
 import {
   setSettingsAccessor,
@@ -28,6 +29,7 @@ import {
   runtimeSettingsOverrides,
   logSettingsSnapshot,
   resolveEffectiveSettings,
+  getSettingValue,
   toSettingsSnapshot,
   diffSettingsSnapshot,
   extractRuntimeSettingOverrides,
@@ -61,16 +63,14 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   setStreamManager(sm);
   setSyncController(sc);
 
-  // Register settings
-  const settingsResult = ctx.settings.register([
+  // Register settings. SDK 2: register returns the typed accessor.
+  const registeredSettings = await ctx.settings.register([
     {
       key: "videoBitrate",
       name: "Video-Bitrate (kbps)",
       type: "number",
       description: "Controls video quality for RTP streaming. [REQ-018-A]",
       defaultValue: DEFAULT_SETTINGS.BITRATE_VIDEO,
-      min: 1000,
-      max: 12000,
     },
     {
       key: "audioBitrate",
@@ -78,8 +78,6 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       type: "number",
       description: "Controls audio quality for RTP streaming. [REQ-018-B]",
       defaultValue: DEFAULT_SETTINGS.BITRATE_AUDIO,
-      min: 64,
-      max: 320,
     },
     {
       key: "defaultVolume",
@@ -87,18 +85,16 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       type: "number",
       description: "Default playback volume when a new video starts. [REQ-018-C]",
       defaultValue: DEFAULT_SETTINGS.DEFAULT_VOLUME,
-      min: 0,
-      max: 100,
     },
     {
       key: "syncMode",
       name: "Synchronisierungs-Modus",
-      type: "select",
+      type: "enum",
       description: "Server-Streaming vs Client-Sync. [REQ-018-D]",
       defaultValue: DEFAULT_SETTINGS.SYNC_MODE,
       options: [
-        { label: "Server-Streaming (Standard)", value: "server" },
-        { label: "Client-Sync (Hybrid/YouTube Player)", value: "client" },
+        { value: "server", label: "Server-Streaming (Standard)" },
+        { value: "client", label: "Client-Sync (Hybrid/YouTube Player)" },
       ],
     },
     {
@@ -122,88 +118,36 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       description: "Personal Access Token for posting bug reports. [REQ-041]",
       defaultValue: "",
     },
-  ]) as unknown;
+  ] as const);
 
-  const maybePromise = settingsResult as { then?: (cb: (value: unknown) => unknown) => unknown };
-  if (typeof maybePromise?.then === "function") {
-    try {
-      const resolved = await Promise.resolve(settingsResult);
-      const accessor = resolved as { get?: <T = unknown>(key: string) => T | undefined };
-      if (typeof accessor?.get === "function") {
-        setSettingsAccessor({ get: accessor.get.bind(accessor) });
-      }
-    } catch { /* */ }
-  } else {
-    const accessor = settingsResult as { get?: <T = unknown>(key: string) => T | undefined };
-    if (typeof accessor?.get === "function") {
-      setSettingsAccessor({ get: accessor.get.bind(accessor) });
-    }
-  }
+  setSettingsAccessor({ get: (key) => registeredSettings.get(key as never) });
 
-  // Register commands with compatibility wrapper
-  type CommandArgDef = { name: string; description?: string; type: string; required?: boolean };
-  type CommandInvoker = { userId: number; currentVoiceChannelId?: number };
-  type CommandDefCompat<TArgs = void> = {
-    name: string;
-    description?: string;
-    args?: CommandArgDef[];
-    execute?: (invoker: CommandInvoker, args: TArgs) => Promise<unknown>;
-    executes?: (invoker: CommandInvoker, args: TArgs) => Promise<unknown>;
-  };
-
-  const commandCompatCtx = {
+  // Register commands. SDK 2: `ctx.commands.register({ name, executes })`.
+  registerPlayCommand(ctx, qm, sc);
+  registerQueueCommand(ctx, qm);
+  registerSkipCommand(ctx, sc, sm);
+  registerRemoveCommand(ctx, qm);
+  registerStopCommand(ctx, sc, sm);
+  registerNowPlayingCommand(ctx, qm);
+  registerHistoryCommand(ctx, qm);
+  registerPauseCommand(ctx, sc, sm);
+  registerResumeCommand(ctx, sc, sm);
+  registerVolumeCommand(ctx, sc);
+  // The command modules read settings through `settings.get`, which SDK 2 only
+  // offers on the object returned by `settings.register` (already bound above).
+  const settingsAwareCtx = {
     ...ctx,
-    commands: {
-      ...ctx.commands,
-      register: <TArgs = void>(command: CommandDefCompat<TArgs>): void => {
-        const rawHandler = typeof command.execute === "function" ? command.execute : command.executes;
-        if (typeof rawHandler !== "function") {
-          throw new Error(`Command '${command.name}' has no execute handler`);
-        }
-        const execute = async (invoker: CommandInvoker, args: TArgs): Promise<string> => {
-          try {
-            const result = await rawHandler(invoker, args);
-            if (result && typeof result === "object") {
-              const maybeResponse = (result as { response?: unknown }).response;
-              if (typeof maybeResponse === "string") return maybeResponse;
-            }
-            if (typeof result === "string") return result;
-            if (result === undefined || result === null) return "";
-            return String(result);
-          } catch (error) {
-            return error instanceof Error ? error.message : String(error);
-          }
-        };
-        ctx.commands.register({
-          name: command.name,
-          description: command.description,
-          args: command.args,
-          execute,
-        });
-      },
-    },
+    settings: { get: (key: string) => getSettingValue(ctx, key) },
   };
-
-  registerPlayCommand(commandCompatCtx as never, qm, sc);
-  registerQueueCommand(commandCompatCtx as never, qm);
-  registerSkipCommand(commandCompatCtx as never, sc, sm);
-  registerRemoveCommand(commandCompatCtx as never, qm);
-  registerStopCommand(commandCompatCtx as never, sc, sm);
-  registerNowPlayingCommand(commandCompatCtx as never, qm);
-  registerHistoryCommand(commandCompatCtx as never, qm);
-  registerPauseCommand(commandCompatCtx as never, sc, sm);
-  registerResumeCommand(commandCompatCtx as never, sc, sm);
-  registerVolumeCommand(commandCompatCtx as never, sc);
-  registerDebugCacheCommand(commandCompatCtx as never);
-  registerBugReportCommand(commandCompatCtx as never);
+  registerDebugCacheCommand(settingsAwareCtx);
+  registerBugReportCommand(settingsAwareCtx);
 
   let previousSettingsSnapshot = logSettingsSnapshot(ctx, "plugin:loaded");
 
-  ctx.events.on("settings:changed", (...args: unknown[]) => {
-    const payload = args[0];
+  ctx.events.on("setting:set", (payload) => {
     const overrides = extractRuntimeSettingOverrides(payload);
     setRuntimeSettingsOverrides({ ...runtimeSettingsOverrides, ...overrides });
-    previousSettingsSnapshot = logSettingsSnapshot(ctx, "settings:changed", args, previousSettingsSnapshot);
+    previousSettingsSnapshot = logSettingsSnapshot(ctx, "setting:set", payload, previousSettingsSnapshot);
   });
 
   if (settingsWatcher) { clearInterval(settingsWatcher); settingsWatcher = null; }
@@ -220,7 +164,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ctx.log(`[${PLUGIN_NAME}] Loaded successfully.`);
 };
 
-export const onUnload = (ctx: PluginContext): void => {
+export const onUnload = (ctx: UnloadPluginContext): void => {
   ctx.log(`[${PLUGIN_NAME}] Unloading...`);
 
   setSettingsAccessor(null);

@@ -18,21 +18,21 @@ const readWorkspaceFile = (relativePath: string): string => {
 };
 
 describe("SDK migration", () => {
-  it("[REQ-051] should target Sharkord v0.0.16 in dev docker stack", () => {
+  it("[REQ-051] should target Sharkord v0.0.33 in dev docker stack", () => {
     const dockerCompose = readWorkspaceFile("docker-compose.dev.yml");
     expect(dockerCompose).toContain("image: ghcr.io/sharkord/sharkord:");
   });
 
-  it("[REQ-051] should pin Sharkord SDK dependencies to 0.0.22", () => {
+  it("[REQ-051] should pin Sharkord SDK dependencies to 0.0.33", () => {
     const packageJsonRaw = readWorkspaceFile("package.json");
     const packageJson = JSON.parse(packageJsonRaw) as PackageJson;
 
-    expect(packageJson.devDependencies?.["@sharkord/plugin-sdk"]).toBe("0.0.22");
-    expect(packageJson.devDependencies?.["@sharkord/shared"]).toBe("0.0.22");
+    expect(packageJson.devDependencies?.["@sharkord/plugin-sdk"]).toBe("0.0.33");
+    expect(packageJson.devDependencies?.["@sharkord/shared"]).toBe("0.0.33");
   });
 
-  it("[REQ-051] should document Sharkord minimum version >= 0.0.22", () => {
+  it("[REQ-051] should document Sharkord minimum version >= 0.0.33", () => {
     const readme = readWorkspaceFile("README.md");
-    expect(readme).toContain("[Sharkord](https://github.com/nicanderhery/sharkord) >= 0.0.22");
+    expect(readme).toContain("[Sharkord](https://github.com/nicanderhery/sharkord) >= 0.0.33");
   });
 });

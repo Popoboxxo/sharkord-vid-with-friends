@@ -1,5 +1,7 @@
 # Conclusions — 2026-03-29 — Sharkord/SDK 0.0.16 Migration
 
+> **Historische Notiz:** Diese Session dokumentiert die damalige Migration auf Sharkord/SDK `0.0.16`. Dieser Stand ist inzwischen überholt und nicht mehr geprüft; aktueller Zielstand ist Sharkord `v0.0.33` mit SDK 2 (siehe `docs/ARCHITECTURE.md`).
+
 ## Kontext
 
 Ziel dieser Session war die vollständige technische und dokumentarische Migration des Repositories auf die neue Sharkord-Version und die überarbeitete SDK-Version `0.0.16`.

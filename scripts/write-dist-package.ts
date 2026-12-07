@@ -97,7 +97,7 @@ export const writeDistPackageWithTimestampVersion = (workspaceRoot: string): { v
       ? parsed.name.trim()
       : "sharkord-vid-with-friends",
     version: versionWithTimestamp,
-    sdkVersion: 1,
+    sdkVersion: 2,
     description:
       (typeof parsed.sharkord?.description === "string" && parsed.sharkord.description.trim().length > 0
         ? parsed.sharkord.description.trim()

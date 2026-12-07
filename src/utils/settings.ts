@@ -1,34 +1,39 @@
 /**
  * Plugin settings resolution, validation and logging.
+ *
+ * The context type is derived from the REAL SDK 2 types (Sharkord v0.0.33)
+ * wherever the host provides them; only the v1 leftovers that no longer exist
+ * (`settings.get`) stay optional so the code still compiles against a host
+ * that does not implement them.
  */
+
+import type {
+  PluginContext as SharkordPluginContext,
+  TCommandArg,
+  TInvokerContext,
+} from "@sharkord/plugin-sdk";
 
 import { DEFAULT_SETTINGS, PLUGIN_NAME } from "./constants";
 
 // ---- Types ----
 
-export type PluginContext = {
-  log: (...args: unknown[]) => void;
-  debug: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
+/** Command registration shape shared by every command module. */
+export type PluginCommandDefinition<TArgs = void> = {
+  name: string;
+  description?: string;
+  args?: TCommandArg[];
+  executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
+};
+
+export type PluginContext = Pick<
+  SharkordPluginContext,
+  "log" | "debug" | "error" | "events" | "voice" | "settings"
+> & {
   commands: {
-    register: <TArgs = void>(command: {
-      name: string;
-      description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
-      executes?: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
-    }) => void;
-  };
-  events: {
-    on: (event: string, handler: (...args: unknown[]) => void) => void;
-    off: (event: string, handler: (...args: unknown[]) => void) => void;
-  };
-  settings: {
-    register: (definitions: unknown) => void;
-    get: <T = unknown>(key: string) => T | undefined;
-  };
-  ui?: {
-    registerComponents?: (components: unknown) => void;
+    // Method syntax on purpose: TS compares method parameters bivariantly, so
+    // both the SDK's contract-bound register (args: unknown) and the command
+    // modules' generic register (args: TArgs) stay assignable.
+    register<TArgs = void>(command: PluginCommandDefinition<TArgs>): void;
   };
 };
 
@@ -54,7 +59,7 @@ export type EffectiveSettingsSnapshot = {
 
 // ---- State ----
 
-export let settingsAccessor: { get: <T = unknown>(key: string) => T | undefined } | null = null;
+export let settingsAccessor: { get: (key: string) => unknown } | null = null;
 export let runtimeSettingsOverrides: Partial<EffectiveSettingsSnapshot> = {};
 
 export function setSettingsAccessor(accessor: typeof settingsAccessor): void {
@@ -84,14 +89,14 @@ export const parseBooleanSetting = (value: unknown, fallback: boolean): boolean 
 export const getSettingValue = <T = unknown>(ctx: PluginContext, key: string): T | undefined => {
   try {
     if (settingsAccessor?.get) {
-      const value = settingsAccessor.get<T>(key);
-      if (value !== undefined) return value;
+      const value = settingsAccessor.get(key);
+      if (value !== undefined) return value as T;
     }
   } catch {
-    // ignore accessor read failure and fallback to ctx.settings.get
+    // ignore accessor read failure and fallback to the host settings store
   }
 
-  return ctx.settings?.get?.<T>(key);
+  return undefined;
 };
 
 export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<EffectiveSettingsSnapshot> => {
@@ -100,6 +105,7 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
   const payload = eventPayload as Record<string, unknown>;
   const override: Partial<EffectiveSettingsSnapshot> = {};
 
+  // SDK 2 emits `setting:set` with exactly { key, value }.
   const applyKeyValue = (key: string, value: unknown): void => {
     if (key === "videoBitrate") {
       const n = Number(value);

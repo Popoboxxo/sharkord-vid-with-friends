@@ -1,5 +1,7 @@
 # Conclusions — 2026-03-29 — Bugfixes: Command-Integration & Pipeline-E2E
 
+> **Historische Notiz:** Die unten genannte `0.0.16`-Migration ist überholt und nicht mehr geprüft (aktuell: Sharkord `v0.0.33`, SDK 2).
+
 ## Kontext
 
 Nach der 0.0.16-Migration traten in der Test-Suite zwei Bug-Klassen auf:

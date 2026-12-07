@@ -3,6 +3,7 @@
  *
  * Referenced by: REQ-010
  */
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
 import type { StreamManager } from "../stream/stream-manager";
 
@@ -11,8 +12,8 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
 };
@@ -25,7 +26,7 @@ export const registerStopCommand = (
   ctx.commands.register({
     name: "vid-stop",
     description: "Stop the current video and clear the queue",
-    execute: async (invoker) => {
+    executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;
       if (!channelId) {
         throw new Error("You must be in a voice channel to stop playback.");

@@ -115,7 +115,7 @@ describe("QueueManager (full_screen)", () => {
     await flush();
     expect(screen.getByText("Song B")).toBeDefined();
     expect(screen.getByText("Song C")).toBeDefined();
-    expect(screen.getByText("Stop")).toBeDefined();
+    expect(screen.getByText(/Stop/)).toBeDefined();
   });
 
   test("stop button dispatches vid:control { op: stop }", async () => {
@@ -123,7 +123,7 @@ describe("QueueManager (full_screen)", () => {
     mock.onAction("vid:control", () => undefined);
     render(<QueueManager />);
     await flush();
-    await act(async () => screen.getByText("Stop").click());
+    await act(async () => screen.getByText(/Stop/).click());
     const control = mock.actionCalls.find((c) => c.name === "vid:control");
     expect(control?.payload).toEqual({ op: "stop" });
   });

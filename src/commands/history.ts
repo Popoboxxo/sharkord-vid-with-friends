@@ -1,6 +1,7 @@
 /**
  * /vid-history — Show the last played videos for the caller's voice channel.
  */
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { QueueManager } from "../queue/queue-manager";
 
 type PluginContextLike = {
@@ -8,8 +9,8 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
 };
@@ -21,7 +22,7 @@ export const registerHistoryCommand = (
   ctx.commands.register({
     name: "vid-history",
     description: "Show the last 10 played videos",
-    execute: async (invoker) => {
+    executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;
       if (!channelId) {
         throw new Error("You must be in a voice channel.");

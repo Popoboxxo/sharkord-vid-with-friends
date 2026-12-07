@@ -36,14 +36,20 @@ describe("callAction", () => {
     mock.onAction("vid:state", () => ({ volume: 42 }));
     const res = await callAction<{ volume: number }>("vid:state");
     expect(res).toEqual({ volume: 42 });
-    expect(mock.actionCalls).toEqual([{ name: "vid:state", payload: undefined }]);
+    expect(mock.actionCalls).toEqual([
+      { pluginId: "sharkord-vid-with-friends", name: "vid:state", payload: undefined },
+    ]);
   });
 
   test("passes payload through", async () => {
     mock = installMockStore();
     mock.onAction("vid:control", () => "ok");
     await callAction("vid:control", { op: "pause" });
-    expect(mock.actionCalls[0]).toEqual({ name: "vid:control", payload: { op: "pause" } });
+    expect(mock.actionCalls[0]).toEqual({
+      pluginId: "sharkord-vid-with-friends",
+      name: "vid:control",
+      payload: { op: "pause" },
+    });
   });
 });
 

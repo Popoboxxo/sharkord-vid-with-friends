@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from "bun:test";
 import { onLoad, onUnload } from "../../src/plugin-lifecycle";
+import { onLoad as onServerLoad } from "../../src/server/index";
 import { createMockPluginContext } from "./mock-plugin-context";
 
 describe("Plugin entrypoint lifecycle", () => {
@@ -27,22 +28,20 @@ describe("Plugin entrypoint lifecycle", () => {
     onUnload(ctx as never);
   });
 
-  it("[REQ-017] should register UI components during onLoad", async () => {
+  it("[REQ-017] should enable the UI slots during onLoad", async () => {
     const ctx = createMockPluginContext();
 
-    await onLoad(ctx as never);
+    // The SDK-2 entry (src/server/index.ts) wraps the lifecycle and enables UI.
+    await onServerLoad(ctx as never);
 
-    expect(ctx.ui.registeredComponents.length).toBeGreaterThan(0);
-
-    const components = ctx.ui.registeredComponents[0] as Record<string, unknown[]>;
-    expect(Array.isArray(components.TOPBAR_RIGHT)).toBe(true);
-    expect(Array.isArray(components.HOME_SCREEN)).toBe(true);
-    expect(Array.isArray(components.ADMIN_SETTINGS)).toBe(true);
+    // SDK 2: the host renders the components exported by the client bundle;
+    // the server half only enables the UI (ctx.ui.enable()).
+    expect(ctx.ui.enableCalls).toBeGreaterThan(0);
 
     onUnload(ctx as never);
   });
 
-  it("[REQ-018-A] [REQ-018-B] [REQ-018-C] should register bitrate/volume settings with expected defaults and ranges", async () => {
+  it("[REQ-018-A] [REQ-018-B] [REQ-018-C] should register bitrate/volume settings with expected defaults", async () => {
     const ctx = createMockPluginContext();
 
     await onLoad(ctx as never);
@@ -53,20 +52,16 @@ describe("Plugin entrypoint lifecycle", () => {
     const volume = defs.find((d) => d.key === "defaultVolume");
     const fullDownloadMode = defs.find((d) => d.key === "fullDownloadMode");
 
+    // SDK 2's TPluginSettingDefinition has no min/max: the plugin clamps
+    // ranges itself (utils/settings.ts).
     expect(video?.type).toBe("number");
     expect(video?.defaultValue).toBe(3000);
-    expect(video?.min).toBe(1000);
-    expect(video?.max).toBe(12000);
 
     expect(audio?.type).toBe("number");
     expect(audio?.defaultValue).toBe(128);
-    expect(audio?.min).toBe(64);
-    expect(audio?.max).toBe(320);
 
     expect(volume?.type).toBe("number");
     expect(volume?.defaultValue).toBe(75);
-    expect(volume?.min).toBe(0);
-    expect(volume?.max).toBe(100);
 
     expect(fullDownloadMode?.type).toBe("boolean");
     expect(fullDownloadMode?.defaultValue).toBe(false);
@@ -107,20 +102,20 @@ describe("Plugin entrypoint lifecycle", () => {
     onUnload(ctx as never);
   });
 
-  it("[REQ-039] should register settings:changed event listener", async () => {
+  it("[REQ-039] should register setting:set event listener", async () => {
     const ctx = createMockPluginContext();
 
     await onLoad(ctx as never);
 
-    // Verify the settings:changed listener was registered
-    const handlers = ctx.events.handlers.get("settings:changed");
+    // Verify the setting:set listener was registered (SDK 2 event name)
+    const handlers = ctx.events.handlers.get("setting:set");
     expect(handlers).toBeDefined();
     expect(handlers!.size).toBeGreaterThan(0);
 
     // Simulate a settings change event
     const logCountBefore = ctx.logs.length;
     ctx.settings.set("fullDownloadMode", true);
-    ctx.events.emit("settings:changed", { key: "debugMode", value: true });
+    ctx.events.emit("setting:set", { key: "debugMode", value: true });
     const logCountAfter = ctx.logs.length;
 
     // Should have logged at least structured + readable settings logs
@@ -132,7 +127,7 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(changeLogs.length).toBeGreaterThanOrEqual(1);
 
     const structuredChangeLog = ctx.logs.slice(logCountBefore).find(
-      (l) => l.level === "log" && l.args.some((a) => typeof a === "string" && a.includes("[Settings]") && a.includes("settings:changed"))
+      (l) => l.level === "log" && l.args.some((a) => typeof a === "string" && a.includes("[Settings]") && a.includes("setting:set"))
     );
     expect(structuredChangeLog).toBeDefined();
     const structuredPayload = JSON.parse(String(structuredChangeLog!.args[1]));
@@ -160,17 +155,17 @@ describe("Plugin entrypoint lifecycle", () => {
     onUnload(ctx as never);
   });
 
-  it("[REQ-039] should apply fullDownloadMode from settings:changed payload even when store read is stale", async () => {
+  it("[REQ-039] should apply fullDownloadMode from setting:set payload even when store read is stale", async () => {
     const ctx = createMockPluginContext();
 
     await onLoad(ctx as never);
 
     // Simulate runtime where setting backend remains stale (still false)
     // but event payload carries the new value.
-    ctx.events.emit("settings:changed", { key: "fullDownloadMode", value: true });
+    ctx.events.emit("setting:set", { key: "fullDownloadMode", value: true });
 
     const structuredChangeLog = ctx.logs.find(
-      (l) => l.level === "log" && l.args.some((a) => typeof a === "string" && a.includes("[Settings]") && a.includes("settings:changed"))
+      (l) => l.level === "log" && l.args.some((a) => typeof a === "string" && a.includes("[Settings]") && a.includes("setting:set"))
     );
 
     expect(structuredChangeLog).toBeDefined();

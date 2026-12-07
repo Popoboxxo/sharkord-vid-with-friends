@@ -2,7 +2,7 @@
  * Mock Sharkord host store for UI tests.
  *
  * Plugin client components read live state from `window.__SHARKORD_STORE__` and
- * trigger work via `executePluginAction(name, payload)`. This factory installs a
+ * trigger work via `executePluginAction(pluginId, name, payload)`. This factory installs a
  * controllable fake store on `window` so slot components + UI-Kit hooks can be
  * rendered and asserted without the real host.
  *
@@ -19,10 +19,10 @@ export interface MockStore {
   state: SharkordState;
   /** Replace state + notify subscribers. */
   setState: (patch: Partial<SharkordState>) => void;
-  /** Register a handler for executePluginAction(name). */
+  /** Register a handler for executePluginAction(pluginId, name). */
   onAction: (name: string, handler: ActionHandler) => void;
   /** Recorded executePluginAction calls. */
-  actionCalls: Array<{ name: string; payload?: unknown }>;
+  actionCalls: Array<{ pluginId: string; name: string; payload?: unknown }>;
   /** Recorded sendMessage calls. */
   sentMessages: Array<{ channelId: number; content: string }>;
   /** Recorded selectChannel calls. */
@@ -65,8 +65,12 @@ export function installMockStore(initial: Partial<SharkordState> = {}): MockStor
       selectChannel: (channelId) => {
         selectedChannels.push(channelId);
       },
-      executePluginAction: async <TRes = unknown>(name: string, payload?: unknown) => {
-        actionCalls.push({ name, payload });
+      executePluginAction: async <TRes = unknown>(
+        pluginId: string,
+        name: string,
+        payload?: unknown,
+      ) => {
+        actionCalls.push({ pluginId, name, payload });
         const handler = handlers.get(name);
         return (handler ? await handler(payload) : undefined) as TRes;
       },

@@ -7,8 +7,22 @@
  * Referenced by: REQ-002, REQ-028-B
  */
 
-import { readFile, exists } from "fs/promises";
+import { readFile, stat } from "fs/promises";
 import { join, extname } from "path";
+
+/**
+ * Bun exposes `fs/promises.exists`, @types/node does not — so the old import was
+ * untypecheckable. stat() answers the same question for files and directories
+ * and is typed everywhere.
+ */
+async function pathExists(p: string): Promise<boolean> {
+  try {
+    await stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface HLSServerConfig {
   /** Port to listen on (e.g., 3001) */
@@ -55,7 +69,7 @@ export const startHLSServer = async (
   const { port, contentDir, hostname } = config;
 
   // Verify content directory exists
-  const dirExists = await exists(contentDir);
+  const dirExists = await pathExists(contentDir);
   if (!dirExists) {
     throw new Error(`HLS content directory does not exist: ${contentDir}`);
   }
@@ -68,7 +82,7 @@ export const startHLSServer = async (
     const server = Bun.serve({
       port,
       hostname,
-      async fetch(req) {
+      async fetch(req: Request) {
         const url = new URL(req.url);
         const pathname = url.pathname;
 
@@ -93,7 +107,7 @@ export const startHLSServer = async (
 
         try {
           // Check if file exists
-          const fileExists = await exists(filePath);
+          const fileExists = await pathExists(filePath);
           if (!fileExists) {
             return new Response("Not Found", { status: 404 });
           }

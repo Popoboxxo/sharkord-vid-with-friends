@@ -3,6 +3,7 @@
  *
  * Referenced by: REQ-013
  */
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
 
 type StreamControlLike = {
@@ -16,8 +17,8 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
 };
@@ -30,7 +31,7 @@ export const registerPauseCommand = (
   ctx.commands.register({
     name: "vid-pause",
     description: "Pause or resume the current video",
-    execute: async (invoker) => {
+    executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;
       if (!channelId) {
         throw new Error("You must be in a voice channel to pause.");

@@ -1,15 +1,14 @@
 /**
  * Voice runtime event handlers.
  */
-import type { PluginContext } from "../utils/settings";
+import type { PluginContext } from "@sharkord/plugin-sdk";
 import { streamManager, syncController, queueManager } from "../utils/plugin-state";
 
 /**
  * Handle voice:runtime_closed — clean up ALL resources for that channel. (REQ-016)
  */
-export const handleVoiceRuntimeClosed = (ctx: PluginContext) => {
-  return (...args: unknown[]) => {
-    const event = args[0] as { channelId?: number } | undefined;
+export const handleVoiceRuntimeClosed = (ctx: Pick<PluginContext, "log" | "debug" | "error">) => {
+  return (event: { channelId?: number } | undefined) => {
     const channelId = event?.channelId;
 
     if (!channelId) {

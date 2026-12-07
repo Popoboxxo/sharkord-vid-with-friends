@@ -1,13 +1,16 @@
 /**
- * Voice action compatibility layer.
+ * Voice action resolution.
  *
- * TODO(SDK-upgrade): Remove after SDK >= 0.1.0 — ctx.actions.voice deprecated in 0.0.16
+ * SDK 2 (Sharkord v0.0.33) exposes `ctx.voice` with `getRouter`, `getListenInfo`
+ * and `createStream`; the legacy `ctx.actions.voice` namespace is kept as a
+ * fallback for older hosts.
  */
+import type { PluginContext } from "@sharkord/plugin-sdk";
 import type { StreamHandleLike } from "../stream/stream-manager";
 
 export type VoiceActions = {
   getRouter: (channelId: number) => unknown;
-  getListenInfo: () => Promise<{ ip: string; announcedAddress?: string }>;
+  getListenInfo: () => Promise<{ ip: string; announcedAddress?: string }> | { ip: string; announcedAddress?: string };
   createStream: (options: {
     channelId: number;
     key: string;
@@ -33,12 +36,11 @@ const getFunction = <T extends (...args: never[]) => unknown>(
   return null;
 };
 
-type MinimalPluginContext = {
+type MinimalPluginContext = Pick<PluginContext, "voice"> & {
   actions?: {
     voice?: Record<string, unknown>;
   } & Record<string, unknown>;
-  voice?: Record<string, unknown>;
-} & Record<string, unknown>;
+};
 
 export const resolveVoiceActions = (ctx: MinimalPluginContext): VoiceActions => {
   const candidates: Record<string, unknown>[] = [];
@@ -51,8 +53,9 @@ export const resolveVoiceActions = (ctx: MinimalPluginContext): VoiceActions => 
     candidates.push(ctx.actions);
   }
 
-  if (isObjectRecord(ctx["voice"])) {
-    candidates.push(ctx["voice"] as Record<string, unknown>);
+  // SDK 2: the voice namespace sits directly on the context.
+  if (isObjectRecord(ctx.voice)) {
+    candidates.push(ctx.voice as Record<string, unknown>);
   }
 
   for (const candidate of candidates) {
@@ -61,7 +64,7 @@ export const resolveVoiceActions = (ctx: MinimalPluginContext): VoiceActions => 
       "getVoiceRouter",
       "getMediasoupRouter",
     ]);
-    const getListenInfo = getFunction<() => Promise<{ ip: string; announcedAddress?: string }>>(candidate, [
+    const getListenInfo = getFunction<() => Promise<{ ip: string; announcedAddress?: string }> | { ip: string; announcedAddress?: string }>(candidate, [
       "getListenInfo",
       "getWebRtcListenInfo",
       "getRtpListenInfo",

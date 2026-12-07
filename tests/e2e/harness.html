@@ -47,8 +47,8 @@
         actions: {
           sendMessage: async (channelId, content) => { sentMessages.push({ channelId, content }); },
           selectChannel: () => {},
-          executePluginAction: async (name, payload) => {
-            actionCalls.push({ name, payload });
+          executePluginAction: async (pluginId, name, payload) => {
+            actionCalls.push({ pluginId, name, payload });
             return name in actionResults ? actionResults[name] : undefined;
           },
         },

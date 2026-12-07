@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /**
- * Native Sharkord v0.0.22 build — sharkord-vid-with-friends.
+ * Native Sharkord v0.0.33 build (plugin SDK 2) — sharkord-vid-with-friends.
  *
  * Emits the native plugin layout (no post-build transform needed):
  *   dist/<id>/server/index.js   — from src/server/index.ts (named onLoad/onUnload)
  *   dist/<id>/client/index.js   — from src/client/index.tsx (components, host React)
- *   dist/<id>/manifest.json     — zPluginManifest (sdkVersion: 1)
+ *   dist/<id>/manifest.json     — zPluginManifest (sdkVersion: 2)
  *   dist/<id>/logo.png          — optional
  */
 
@@ -47,18 +47,18 @@ async function main() {
     name: sk.name || "Vid With Friends",
     author: sk.author || "Unknown",
     description: (sk.description || pkg.description || PLUGIN_NAME).trim(),
-    sdkVersion: 1,
+    sdkVersion: 2,
     version: pkg.version,
   };
   if (isUrl(sk.homepage || pkg.homepage)) manifest.homepage = sk.homepage || pkg.homepage;
   if (isUrl(sk.logo)) manifest.logo = sk.logo;
   writeFileSync(join(OUTDIR, "manifest.json"), JSON.stringify(manifest, null, 2));
-  console.log(`✓ manifest.json (v${manifest.version}, sdk=1)`);
+  console.log(`✓ manifest.json (v${manifest.version}, sdk=2)`);
 
   // --- logo ---
   if (existsSync("logo.png")) copyFileSync("logo.png", join(OUTDIR, "logo.png"));
 
-  console.log(`\n✓ Native v0.0.22 build complete: ${OUTDIR}/`);
+  console.log(`\n✓ Native v0.0.33 build complete: ${OUTDIR}/`);
 }
 
 main();

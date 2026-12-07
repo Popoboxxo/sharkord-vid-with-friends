@@ -26,19 +26,16 @@ export interface CommandDefinition<TArgs = void> {
   name: string;
   description?: string;
   args?: TCommandArg[];
-  execute?(ctx: TInvokerContext, args: TArgs): Promise<unknown>;
-  executes?(ctx: TInvokerContext, args: TArgs): Promise<unknown>;
+  executes(ctx: TInvokerContext, args: TArgs): Promise<unknown>;
 }
 
 export type TPluginSettingDefinition = {
   key: string;
   name: string;
   description?: string;
-  type: "string" | "number" | "boolean" | "select";
+  type: "string" | "number" | "boolean" | "enum";
   defaultValue: string | number | boolean;
-  min?: number;
-  max?: number;
-  options?: Array<{ label: string; value: string }>;
+  options?: Array<{ value: string; label: string }>;
 };
 
 export type TCreateStreamOptions = {
@@ -70,7 +67,7 @@ export type ServerEvent =
   | "message:deleted"
   | "voice:runtime_initialized"
   | "voice:runtime_closed"
-  | "settings:changed";
+  | "setting:set";
 
 // ---- Mock Router ----
 
@@ -225,6 +222,10 @@ export type MockPluginContext = {
   };
 
   actions: {
+    /** SDK 2: top-level action registration (e.g. vid:state, vid:control). */
+    register: (action: { name: string; description?: string; executes: (...a: unknown[]) => Promise<unknown> }) => void;
+    /** All registered actions (for assertions + invocation) */
+    registered: Map<string, { name: string; description?: string; executes: (...a: unknown[]) => Promise<unknown> }>;
     voice: {
       getRouter: (channelId: number) => MockRouter;
       createStream: (options: TCreateStreamOptions) => TExternalStreamHandle;
@@ -260,9 +261,11 @@ export type MockPluginContext = {
   };
 
   ui: {
-    registerComponents: (components: unknown) => void;
-    /** Registered components (for assertions) */
-    registeredComponents: unknown[];
+    /** SDK 2: enables the UI slots; the client bundle ships the components. */
+    enable: () => void;
+    disable: () => void;
+    /** Number of enable() calls (for assertions) */
+    enableCalls: number;
   };
 };
 
@@ -272,7 +275,11 @@ export const createMockPluginContext = (): MockPluginContext => {
   const routers = new Map<number, MockRouter>();
   const streams: TCreateStreamOptions[] = [];
   const registeredCommands = new Map<string, CommandDefinition<unknown>>();
-  const registeredComponents: unknown[] = [];
+  const registeredActions = new Map<
+    string,
+    { name: string; description?: string; executes: (...a: unknown[]) => Promise<unknown> }
+  >();
+  let enableCalls = 0;
   const registeredSettingDefinitions: TPluginSettingDefinition[] = [];
   const settingsStore = new Map<string, string | number | boolean>();
   const joinAttempts: number[] = [];  /* REQ-053: Track join attempts separate from voice */
@@ -308,6 +315,10 @@ export const createMockPluginContext = (): MockPluginContext => {
     },
 
     actions: {
+      register(action: { name: string; description?: string; executes: (...a: unknown[]) => Promise<unknown> }) {
+        registeredActions.set(action.name, action);
+      },
+      registered: registeredActions,
       voice: {
         getRouter(channelId: number) {
           if (!routers.has(channelId)) {
@@ -348,13 +359,10 @@ export const createMockPluginContext = (): MockPluginContext => {
       async execute(name: string, invoker: TInvokerContext, args: unknown) {
         const cmd = registeredCommands.get(name);
         if (!cmd) throw new Error(`Command '${name}' not registered`);
-        if (typeof cmd.execute === "function") {
-          return cmd.execute(invoker, args);
-        }
         if (typeof cmd.executes === "function") {
           return cmd.executes(invoker, args);
         }
-        throw new Error(`Command '${name}' has no execute handler`);
+        throw new Error(`Command '${name}' has no executes handler`);
       },
     },
 
@@ -386,10 +394,13 @@ export const createMockPluginContext = (): MockPluginContext => {
     },
 
     ui: {
-      registerComponents(components: unknown) {
-        registeredComponents.push(components);
+      enable() {
+        enableCalls++;
       },
-      registeredComponents,
+      disable() {},
+      get enableCalls() {
+        return enableCalls;
+      },
     },
   };
 

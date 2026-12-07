@@ -28,6 +28,7 @@ export type SharkordStore = {
     sendMessage: (channelId: number, content: string) => Promise<void>;
     selectChannel: (channelId: number) => void;
     executePluginAction: <TRes = unknown, TPayload = unknown>(
+      pluginId: string,
       actionName: string,
       payload?: TPayload,
     ) => Promise<TRes>;
@@ -45,6 +46,13 @@ export function getStore(): SharkordStore | undefined {
   return typeof window !== "undefined" ? window.__SHARKORD_STORE__ : undefined;
 }
 
+/**
+ * Manifest id of this plugin. The client bridge takes it explicitly because a
+ * bundle has no identity of its own in the page (SDK 2:
+ * `executePluginAction(pluginId, actionName, payload)`).
+ */
+export const PLUGIN_ID = "sharkord-vid-with-friends";
+
 /** Call a server-side plugin action registered via ctx.actions.register. */
 export async function callAction<TRes = unknown, TPayload = unknown>(
   actionName: string,
@@ -52,7 +60,7 @@ export async function callAction<TRes = unknown, TPayload = unknown>(
 ): Promise<TRes | undefined> {
   const store = getStore();
   if (!store) return undefined;
-  return store.actions.executePluginAction<TRes, TPayload>(actionName, payload);
+  return store.actions.executePluginAction<TRes, TPayload>(PLUGIN_ID, actionName, payload);
 }
 
 /** Subscribe to host state with a selector; re-renders on change. */
