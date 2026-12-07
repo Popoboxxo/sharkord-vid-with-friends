@@ -125,6 +125,9 @@ export const registerPlayCommand = (
 
         queueManager.add(channelId, item);
 
+        // The user who started playback is the host and keeps the controls.
+        syncController.setHostUserId(channelId, invoker.userId);
+
         syncController.play(channelId).catch((err: unknown) => {
           const errorMsg = err instanceof Error ? err.message : String(err);
           ctx.error(`[watch] Failed to start stream:`, errorMsg);

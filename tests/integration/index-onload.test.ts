@@ -6,6 +6,7 @@
 import { describe, it, expect } from "bun:test";
 import { onLoad, onUnload } from "../../src/plugin-lifecycle";
 import { onLoad as onServerLoad } from "../../src/server/index";
+import { syncController } from "../../src/utils/plugin-state";
 import { createMockPluginContext } from "./mock-plugin-context";
 
 describe("Plugin entrypoint lifecycle", () => {
@@ -37,6 +38,19 @@ describe("Plugin entrypoint lifecycle", () => {
     // SDK 2: the host renders the components exported by the client bundle;
     // the server half only enables the UI (ctx.ui.enable()).
     expect(ctx.ui.enableCalls).toBeGreaterThan(0);
+
+    onUnload(ctx as never);
+  });
+
+  it("[REQ-017] should register vid:state and vid:control actions and a seek handler", async () => {
+    const ctx = createMockPluginContext();
+
+    await onServerLoad(ctx as never);
+
+    expect(ctx.actions.registered.has("vid:state")).toBe(true);
+    expect(ctx.actions.registered.has("vid:control")).toBe(true);
+    // Seek restarts the pipeline, so the lifecycle must wire the capability.
+    expect(syncController.canSeek()).toBe(true);
 
     onUnload(ctx as never);
   });

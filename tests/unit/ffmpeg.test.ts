@@ -586,4 +586,72 @@ describe("ffmpeg", () => {
       expect(name).toContain("1700000000000");
     });
   });
+
+  // --- Seek: input-side offset ---
+
+  describe("startOffsetSeconds (seek)", () => {
+    it("should put -ss before -i for video when seeking", () => {
+      const args = buildVideoStreamArgs({
+        inputPath: "/tmp/video.mp4",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+        startOffsetSeconds: 42,
+      });
+
+      const ss = args.indexOf("-ss");
+      expect(ss).toBeGreaterThanOrEqual(0);
+      expect(args[ss + 1]).toBe("42");
+      expect(ss).toBeLessThan(args.indexOf("-i"));
+    });
+
+    it("should put -ss before -i for audio when seeking", () => {
+      const args = buildAudioStreamArgs({
+        inputPath: "/tmp/audio.webm",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40002,
+        payloadType: 111,
+        ssrc: 789012,
+        bitrate: "128k",
+        volume: 0.5,
+        startOffsetSeconds: 12.5,
+      });
+
+      const ss = args.indexOf("-ss");
+      expect(ss).toBeGreaterThanOrEqual(0);
+      expect(args[ss + 1]).toBe("12.5");
+      expect(ss).toBeLessThan(args.indexOf("-i"));
+    });
+
+    it("should omit -ss at the start of the video", () => {
+      const args = buildVideoStreamArgs({
+        inputPath: "/tmp/video.mp4",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+        startOffsetSeconds: 0,
+      });
+
+      expect(args).not.toContain("-ss");
+    });
+
+    it("should ignore a negative offset", () => {
+      const args = buildAudioStreamArgs({
+        inputPath: "/tmp/audio.webm",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40002,
+        payloadType: 111,
+        ssrc: 789012,
+        bitrate: "128k",
+        volume: 1,
+        startOffsetSeconds: -3,
+      });
+
+      expect(args).not.toContain("-ss");
+    });
+  });
 });

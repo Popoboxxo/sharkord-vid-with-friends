@@ -10,25 +10,47 @@
  * ../plugin-lifecycle; this module adapts it to the SDK-2 entry shape and
  * registers the actions the client UI calls through
  * `window.__SHARKORD_STORE__.actions.executePluginAction(pluginId, name, payload)`.
+ *
+ * Roles (Discord pattern): whoever started playback is the host and keeps the
+ * transport controls; everyone else gets a read-only snapshot plus a
+ * "recommend a video" affordance in the UI.
  */
 
 import type { PluginContext, TInvokerContext } from "@sharkord/plugin-sdk";
 
 import { onLoad as baseOnLoad, onUnload as baseOnUnload } from "../plugin-lifecycle";
-import { queueManager, syncController } from "../utils/plugin-state";
+import { queueManager, streamManager, syncController } from "../utils/plugin-state";
 
 /** Snapshot consumed by the client UI (topbar badge + queue card/panel). */
 function snapshot(channelId: number) {
   const state = queueManager.getState(channelId);
+  const nowPlaying = state.current
+    ? { title: state.current.title, duration: state.current.duration }
+    : null;
+  const position = syncController.getPosition(channelId);
   return {
     channelId,
-    nowPlaying: state.current ? { title: state.current.title, duration: state.current.duration } : null,
+    nowPlaying,
     isPaused: syncController.isPaused(channelId),
     volume: syncController.getVolume(channelId),
     queueCount: state.size,
     upcoming: state.upcoming.slice(0, 8).map((i) => i.title),
+    // Role model: null while nothing runs, so the UI can derive "am I the host?".
+    hostUserId: nowPlaying ? syncController.getHostUserId(channelId) : null,
+    // Seconds into the current video; 0 when unknown.
+    position: nowPlaying && Number.isFinite(position) && position > 0 ? Math.round(position * 10) / 10 : 0,
+    duration: nowPlaying?.duration ?? 0,
+    canSeek: syncController.canSeek(),
   };
 }
+
+/** Controls are host-only; the host is whoever started the playback. */
+function isHost(invoker: TInvokerContext, channelId: number): boolean {
+  const host = syncController.getHostUserId(channelId);
+  return host !== null && host === invoker.userId;
+}
+
+const notHost = (hostUserId: number | null) => ({ error: "not_host", hostUserId });
 
 export async function onLoad(ctx: PluginContext): Promise<void> {
   await baseOnLoad(ctx);
@@ -42,7 +64,20 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
     description: "Return the now-playing snapshot for the caller's voice channel.",
     async executes(invoker: TInvokerContext) {
       const ch = invoker.currentVoiceChannelId;
-      if (!ch) return { channelId: 0, nowPlaying: null, isPaused: false, volume: 100, queueCount: 0, upcoming: [] };
+      if (!ch) {
+        return {
+          channelId: 0,
+          nowPlaying: null,
+          isPaused: false,
+          volume: 100,
+          queueCount: 0,
+          upcoming: [],
+          hostUserId: null,
+          position: 0,
+          duration: 0,
+          canSeek: false,
+        };
+      }
       return snapshot(ch);
     },
   });
@@ -50,21 +85,45 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
   // Playback controls invoked from the topbar / full-screen UI.
   ctx.actions.register({
     name: "vid:control",
-    description: "Control playback: pause | resume | skip | stop | volume (value 0-100).",
+    description: "Host-only playback control: pause | resume | skip | stop | volume (0-100) | seek (seconds).",
     async executes(invoker: TInvokerContext, payload) {
       const ch = invoker.currentVoiceChannelId;
       if (!ch) return { error: "not_in_voice" };
       const p = payload as { op?: string; value?: number } | undefined;
       const op = p?.op;
+
+      // Host-only: every op changes what everyone in the channel hears/sees.
+      const host = syncController.getHostUserId(ch);
+      if (!isHost(invoker, ch)) return notHost(host);
+
       switch (op) {
-        case "pause": syncController.setPaused(ch, true); break;
-        case "resume": syncController.setPaused(ch, false); break;
+        case "pause":
+          streamManager.pauseChannelStream(ch);
+          syncController.setPaused(ch, true);
+          break;
+        case "resume":
+          streamManager.resumeChannelStream(ch);
+          syncController.setPaused(ch, false);
+          break;
         case "skip": await syncController.skip(ch); break;
-        case "stop": syncController.stop(ch); break;
+        case "stop":
+          // Destructive: tear the pipeline down as well, not just the queue state.
+          streamManager.cleanup(ch);
+          syncController.stop(ch);
+          break;
         case "volume": {
           const raw = Number(p?.value);
           if (!Number.isFinite(raw)) return { error: "invalid_value", value: p?.value };
           syncController.setVolume(ch, Math.min(100, Math.max(0, Math.round(raw))));
+          break;
+        }
+        case "seek": {
+          const raw = Number(p?.value);
+          if (!Number.isFinite(raw)) return { error: "invalid_value", value: p?.value };
+          // Clamped to [0, duration] inside SyncController; unsupported seek is a
+          // plain error result, never a throw.
+          const result = syncController.seek(ch, raw);
+          if (!result.ok) return { ...result, snapshot: snapshot(ch) };
           break;
         }
         default: return { error: "unknown_op", op };

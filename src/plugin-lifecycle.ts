@@ -55,8 +55,15 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
 
   const qm = new QueueManager();
   const sm = new StreamManager();
-  const sc = new SyncController(qm, async (channelId, item) => {
-    await startStream(ctx, channelId, item, sm, sc);
+  const sc = new SyncController(qm, async (channelId, item, startOffsetSeconds) => {
+    await startStream(ctx, channelId, item, sm, sc, startOffsetSeconds ?? 0);
+  });
+  // Seek = restart the pipeline at the target position. Registered here because
+  // only this wiring owns both the stream manager and the start function.
+  sc.setSeekHandler((channelId, positionSeconds) => {
+    void sc.restartAt(channelId, positionSeconds).catch((err: unknown) => {
+      ctx.error(`[seek] Failed to restart stream at ${positionSeconds}s:`, err);
+    });
   });
 
   setQueueManager(qm);

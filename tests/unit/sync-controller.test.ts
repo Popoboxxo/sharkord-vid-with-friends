@@ -6,7 +6,7 @@
  * Referenced by: REQ-003, REQ-008, REQ-009, REQ-010, REQ-013
  */
 import { describe, it, expect, beforeEach } from "bun:test";
-import { SyncController } from "../../src/sync/sync-controller";
+import { SyncController, clampSeekSeconds } from "../../src/sync/sync-controller";
 import { QueueManager } from "../../src/queue/queue-manager";
 import type { QueueItem } from "../../src/queue/types";
 
@@ -212,5 +212,91 @@ describe("SyncController", () => {
 
   it("should default volume to 75", () => {
     expect(syncController.getVolume(channelId)).toBe(75);
+  });
+
+  // --- Role model: host + position ---
+
+  it("should track the host user per channel", () => {
+    expect(syncController.getHostUserId(channelId)).toBeNull();
+
+    syncController.setHostUserId(channelId, 7);
+    expect(syncController.getHostUserId(channelId)).toBe(7);
+
+    syncController.setHostUserId(channelId, null);
+    expect(syncController.getHostUserId(channelId)).toBeNull();
+  });
+
+  it("should clear the host on stop", () => {
+    queueManager.add(channelId, makeItem());
+    syncController.setHostUserId(channelId, 7);
+
+    syncController.stop(channelId);
+
+    expect(syncController.getHostUserId(channelId)).toBeNull();
+  });
+
+  it("should reset position on play and track reported progress", async () => {
+    queueManager.add(channelId, makeItem());
+    await syncController.play(channelId);
+    expect(syncController.getPosition(channelId)).toBe(0);
+
+    syncController.reportProgress(channelId, 12.5);
+    expect(syncController.getPosition(channelId)).toBe(12.5);
+  });
+
+  it("should add progress on top of the seek target after a restart", async () => {
+    queueManager.add(channelId, makeItem({ duration: 300 }));
+    await syncController.restartAt(channelId, 100);
+
+    syncController.reportProgress(channelId, 4);
+
+    expect(syncController.getPosition(channelId)).toBe(104);
+  });
+
+  // --- Seek ---
+
+  it("should clamp seek to [0, duration]", async () => {
+    queueManager.add(channelId, makeItem({ duration: 120 }));
+    const targets: number[] = [];
+    syncController.setSeekHandler((_ch, seconds) => targets.push(seconds));
+
+    syncController.seek(channelId, 999);
+    syncController.seek(channelId, -5);
+    syncController.seek(channelId, 42);
+
+    expect(targets).toEqual([120, 0, 42]);
+    expect(syncController.getPosition(channelId)).toBe(42);
+  });
+
+  it("should clampSeekSeconds for unknown duration only at the lower bound", () => {
+    expect(clampSeekSeconds(30, 0)).toBe(30);
+    expect(clampSeekSeconds(-3, 0)).toBe(0);
+    expect(clampSeekSeconds(30, 10)).toBe(10);
+    expect(clampSeekSeconds(Number.NaN, 10)).toBe(0);
+  });
+
+  it("should report seek_unsupported instead of throwing when no handler is set", () => {
+    queueManager.add(channelId, makeItem());
+
+    const result = syncController.seek(channelId, 10);
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("seek_unsupported");
+  });
+
+  it("should not auto-advance on the end event caused by a seek restart", async () => {
+    queueManager.add(channelId, makeItem({ title: "A" }));
+    queueManager.add(channelId, makeItem({ title: "B" }));
+    syncController.setPlaying(channelId, true);
+
+    await syncController.restartAt(channelId, 30);
+    // The killed pipeline fires its end handler once …
+    await syncController.onVideoEnded(channelId);
+    expect(queueManager.getState(channelId).current?.title).toBe("A");
+    expect(mockStartStream.calls).toHaveLength(1);
+
+    // … a genuine end afterwards still advances.
+    await syncController.onVideoEnded(channelId);
+    expect(queueManager.getState(channelId).current?.title).toBe("B");
   });
 });

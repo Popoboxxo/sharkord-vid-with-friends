@@ -17,6 +17,8 @@ export type VideoStreamOptions = {
   realtimeReading?: boolean;
   fullDownloadMode?: boolean;
   debugEnabled?: boolean;
+  /** Seek: start reading the input at this many seconds (input-side -ss). */
+  startOffsetSeconds?: number;
 };
 
 export type AudioStreamOptions = {
@@ -31,6 +33,8 @@ export type AudioStreamOptions = {
   realtimeReading?: boolean;
   fullDownloadMode?: boolean;
   debugEnabled?: boolean;
+  /** Seek: start reading the input at this many seconds (input-side -ss). */
+  startOffsetSeconds?: number;
 };
 
 export type FfmpegLoggers = {
@@ -83,6 +87,8 @@ export type SpawnFfmpegOptions = {
   waitForSyncStartSignal?: Promise<void>;
   notifyReadyForSyncStart?: () => void;
   onProgressTimeSeconds?: (seconds: number) => void;
+  /** Seek: start reading the downloaded input at this many seconds. */
+  startOffsetSeconds?: number;
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
   onEnd?: () => void;

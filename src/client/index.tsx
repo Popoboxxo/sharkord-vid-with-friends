@@ -5,13 +5,20 @@
  * props; live state comes from the server via callAction("vid:state") and
  * controls call callAction("vid:control", { op }). Uses the shared Sharkord
  * Plugin UI-Kit (teal brand) for a uniform look & feel across all plugins.
+ *
+ * Control model (Discord activity pattern): the user who started playback is
+ * the host and owns the transport controls; everyone else sees the same
+ * synchronised state, read-only, with a "Recommend a video" entry point.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, IconButton, Panel, List, StatusDot, tokens } from "../ui/kit";
-import { callAction, getStore } from "../ui/kit/store";
+import { callAction, getStore, useSharkordState } from "../ui/kit/store";
 
 const ICON = "🎬";
+
+/** One shared rule for every menu: the hidden attribute must actually hide. */
+const HIDE_WHEN_HIDDEN = "[hidden]{display:none !important}";
 
 type PlaybackState = {
   nowPlaying: { title: string; duration: number } | null;
@@ -19,69 +26,98 @@ type PlaybackState = {
   volume: number;
   queueCount: number;
   upcoming: string[];
+  /** Who started the playback; null when nothing runs. */
+  hostUserId: number | null;
+  /** Seconds into the current video (0 when unknown). */
+  position: number;
+  /** Length of the current video in seconds (0 when unknown). */
+  duration: number;
+  /** Whether the server can restart the pipeline at a position. */
+  canSeek: boolean;
 };
 
-const EMPTY: PlaybackState = { nowPlaying: null, isPaused: false, volume: 100, queueCount: 0, upcoming: [] };
+type ControlOp = "pause" | "resume" | "skip" | "stop" | "volume" | "seek";
+
+const EMPTY: PlaybackState = {
+  nowPlaying: null,
+  isPaused: false,
+  volume: 100,
+  queueCount: 0,
+  upcoming: [],
+  hostUserId: null,
+  position: 0,
+  duration: 0,
+  canSeek: false,
+};
 
 /** Poll vid:state on an interval; refresh() lets controls update immediately. */
 function usePlayback(pollMs = 3000): [PlaybackState, () => void] {
   const [state, setState] = useState<PlaybackState>(EMPTY);
+
+  // Optimistic local position: between polls the scrubber would otherwise
+  // stand still for up to pollMs while the video keeps playing.
+  const [, setTick] = useState(0);
+  const lastPoll = useRef(Date.now());
+  const lastPosition = useRef(0);
+
   const refresh = () => {
     void callAction<PlaybackState>("vid:state").then((s) => {
-      if (s) setState({ ...EMPTY, ...s });
+      if (!s) return;
+      const next = { ...EMPTY, ...s };
+      // duration lives on nowPlaying; normalize it so the scrubber has one source.
+      next.duration = s.duration || s.nowPlaying?.duration || 0;
+      lastPosition.current = next.position;
+      lastPoll.current = Date.now();
+      setState(next);
     });
   };
+
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, pollMs);
-    return () => clearInterval(id);
+    const ticker = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => {
+      clearInterval(id);
+      clearInterval(ticker);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return [state, refresh];
+
+  // Extrapolate while playing, but never past the known duration.
+  let position = lastPosition.current;
+  if (state.nowPlaying && !state.isPaused) {
+    position += (Date.now() - lastPoll.current) / 1000;
+    if (state.duration > 0) position = Math.min(state.duration, position);
+  }
+
+  return [{ ...state, position }, refresh];
 }
 
-async function control(
-  op: "pause" | "resume" | "skip" | "stop" | "volume",
-  after: () => void,
-  value?: number
-) {
+async function control(op: ControlOp, after: () => void, value?: number) {
   await callAction("vid:control", value == null ? { op } : { op, value });
   after();
 }
 
-/** Volume slider: local while dragging, committed to the server on release. */
-function VolumeSlider({ volume }: { volume: number }) {
-  const [local, setLocal] = useState(volume);
-  useEffect(() => setLocal(volume), [volume]);
-  const commit = () => void control("volume", () => {}, local);
-  return (
-    <label
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "8px",
-        fontSize: tokens.fontSm,
-        color: tokens.textMuted,
-        marginLeft: "auto",
-      }}
-    >
-      <span aria-hidden="true">🔊</span>
-      <input
-        type="range"
-        min={0}
-        max={100}
-        step={1}
-        value={local}
-        aria-label="Playback volume"
-        onChange={(e) => setLocal(Number(e.target.value))}
-        onMouseUp={commit}
-        onTouchEnd={commit}
-        onKeyUp={commit}
-        style={{ width: "120px", accentColor: tokens.accent }}
-      />
-      <span style={{ minWidth: "38px", textAlign: "right" }}>{local}%</span>
-    </label>
-  );
+/** "213" -> "3:33" (media-player convention: m:ss, hours only when needed). */
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  return h > 0 ? `${h}:${mm}:${String(sec).padStart(2, "0")}` : `${mm}:${String(sec).padStart(2, "0")}`;
+}
+
+/** "3:33 of 5:00" — the spoken form of the scrubber value. */
+export function seekValueText(position: number, duration: number): string {
+  return `${formatTime(position)} of ${formatTime(duration)}`;
+}
+
+/** Keep the duration the server gave us, formatting stays here. */
+function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  return formatTime(seconds);
 }
 
 /** Ask for a URL and post it as /vid-watch — the same path a typed command takes. */
@@ -94,9 +130,407 @@ function startWatchDialog() {
   if (store && channelId != null) void store.actions.sendMessage(channelId, `/vid-watch ${url}`);
 }
 
-/** TOPBAR_RIGHT — live now-playing + inline controls. */
+/** Host pill: who owns the controls right now. */
+function HostBadge({ hostUserId }: { hostUserId: number | null }) {
+  const users = useSharkordState((s) => s.users, []);
+  const ownUserId = useSharkordState((s) => s.ownUserId, undefined);
+  if (hostUserId == null) return null;
+
+  const user = users.find((u) => (u.id ?? u.userId) === hostUserId);
+  const name = hostUserId === ownUserId ? "you" : (user?.username ?? `user ${hostUserId}`);
+  return (
+    <span
+      data-testid="host-badge"
+      style={{
+        padding: "2px 8px",
+        borderRadius: tokens.radiusBadge,
+        backgroundColor: tokens.accentTint,
+        border: `1px solid ${tokens.accentBorder}`,
+        color: tokens.text,
+        fontSize: tokens.fontSm,
+        whiteSpace: "nowrap",
+      }}
+    >
+      Host · {name}
+    </span>
+  );
+}
+
+/** Volume slider + mute; remembers the last non-zero level locally. */
+function VolumeControl({ volume, disabled }: { volume: number; disabled: boolean }) {
+  const [local, setLocal] = useState(volume);
+  const [lastAudible, setLastAudible] = useState(volume > 0 ? volume : 75);
+  useEffect(() => setLocal(volume), [volume]);
+  useEffect(() => {
+    if (local > 0) setLastAudible(local);
+  }, [local]);
+
+  const muted = local === 0;
+  const commit = (value: number) => void control("volume", () => {}, value);
+
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+      <button
+        type="button"
+        aria-label={muted ? "Unmute" : "Mute"}
+        aria-pressed={muted}
+        disabled={disabled}
+        onClick={() => {
+          const next = muted ? lastAudible : 0;
+          setLocal(next);
+          commit(next);
+        }}
+        style={{
+          background: "none",
+          border: `1px solid ${tokens.border}`,
+          borderRadius: tokens.radiusButton,
+          color: tokens.text,
+          cursor: disabled ? "not-allowed" : "pointer",
+          opacity: disabled ? 0.5 : 1,
+          padding: "4px 8px",
+          fontSize: tokens.fontLg,
+          lineHeight: 1,
+        }}
+      >
+        {muted ? "🔇" : "🔊"}
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={local}
+        disabled={disabled}
+        aria-label="Playback volume"
+        onChange={(e) => setLocal(Number(e.target.value))}
+        onMouseUp={() => commit(local)}
+        onTouchEnd={() => commit(local)}
+        onKeyUp={() => commit(local)}
+        style={{ width: "110px", accentColor: tokens.accent }}
+      />
+      <span style={{ minWidth: "38px", textAlign: "right", fontSize: tokens.fontSm, color: tokens.textMuted }}>
+        {local}%
+      </span>
+    </div>
+  );
+}
+
+/** Seek scrubber: a real range input with a spoken value. */
+function SeekBar({
+  position,
+  duration,
+  disabled,
+  onSeek,
+}: {
+  position: number;
+  duration: number;
+  disabled: boolean;
+  onSeek: (seconds: number) => void;
+}) {
+  const [local, setLocal] = useState(position);
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setLocal(position);
+  }, [position]);
+
+  const max = duration > 0 ? duration : Math.max(1, Math.ceil(position));
+  const value = Math.min(max, Math.max(0, local));
+
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "10px" }}>
+      <span aria-hidden="true" style={{ fontSize: tokens.fontSm, color: tokens.textMuted, minWidth: "36px", textAlign: "right" }}>
+        {formatTime(value)}
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        step={1}
+        value={value}
+        disabled={disabled}
+        aria-label="Seek"
+        aria-valuetext={seekValueText(value, duration)}
+        onChange={(e) => {
+          dragging.current = true;
+          setLocal(Number(e.target.value));
+        }}
+        onMouseUp={(e) => {
+          dragging.current = false;
+          onSeek(Number((e.target as HTMLInputElement).value));
+        }}
+        onTouchEnd={(e) => {
+          dragging.current = false;
+          onSeek(Number((e.target as HTMLInputElement).value));
+        }}
+        onKeyUp={(e) => {
+          if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)) {
+            dragging.current = false;
+            onSeek(Number((e.target as HTMLInputElement).value));
+          }
+        }}
+        style={{ flex: 1, accentColor: tokens.accent, opacity: disabled ? 0.5 : 1 }}
+      />
+      <span aria-hidden="true" style={{ fontSize: tokens.fontSm, color: tokens.textMuted, minWidth: "36px" }}>
+        {formatTime(duration)}
+      </span>
+    </div>
+  );
+}
+
+/** Overflow menu (⋯): secondary/destructive actions, closed by default via `hidden`. */
+function OverflowMenu({
+  items,
+}: {
+  items: Array<{ label: string; onSelect: () => void; danger?: boolean }>;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onClick = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onClick);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} style={{ position: "relative" }}>
+      <style>{HIDE_WHEN_HIDDEN}</style>
+      <button
+        type="button"
+        aria-label="More playback actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          background: "none",
+          border: `1px solid ${tokens.border}`,
+          borderRadius: tokens.radiusButton,
+          color: tokens.text,
+          cursor: "pointer",
+          padding: "4px 10px",
+          fontSize: tokens.fontLg,
+          lineHeight: 1,
+        }}
+      >
+        ⋯
+      </button>
+      <div
+        role="menu"
+        aria-label="Playback actions"
+        hidden={!open}
+        style={{
+          position: "absolute",
+          right: 0,
+          top: "calc(100% + 4px)",
+          zIndex: 10,
+          minWidth: "150px",
+          display: "flex",
+          flexDirection: "column",
+          padding: "4px",
+          gap: "2px",
+          backgroundColor: "#1b1f24",
+          border: `1px solid ${tokens.border}`,
+          borderRadius: tokens.radiusCard,
+          boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+        }}
+      >
+        {items.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              item.onSelect();
+            }}
+            style={{
+              textAlign: "left",
+              background: "none",
+              border: "none",
+              borderRadius: tokens.radiusButton,
+              color: item.danger ? tokens.danger : tokens.text,
+              cursor: "pointer",
+              padding: "6px 10px",
+              fontSize: tokens.fontMd,
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The one control surface shared by the panel and (reduced) the topbar. */
+function PlayerControls({
+  state,
+  isHost,
+  refresh,
+}: {
+  state: PlaybackState;
+  isHost: boolean;
+  refresh: () => void;
+}) {
+  const playing = state.nowPlaying !== null;
+  const canSeek = isHost && state.canSeek && playing;
+  const duration = state.duration || state.nowPlaying?.duration || 0;
+
+  const seekTo = (seconds: number) => {
+    const target = duration > 0 ? Math.min(duration, Math.max(0, seconds)) : Math.max(0, seconds);
+    void control("seek", refresh, target);
+  };
+
+  // Keyboard shortcuts on the whole control surface. TAB is never intercepted.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!isHost || !playing) return;
+    const isRange = (e.target as HTMLElement).tagName === "INPUT";
+    if (e.key === "m" || e.key === "M") {
+      e.preventDefault();
+      void control("volume", refresh, state.volume === 0 ? 75 : 0);
+    } else if (e.key === " " && !isRange) {
+      e.preventDefault();
+      void control(state.isPaused ? "resume" : "pause", refresh);
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !isRange) {
+      // The range input handles its own arrows (and commits on keyup).
+      e.preventDefault();
+      seekTo(state.position + (e.key === "ArrowRight" ? 5 : -5));
+    }
+  };
+
+  if (!playing) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+        <span style={{ color: tokens.textMuted, fontSize: tokens.fontSm }}>Nothing playing in this channel.</span>
+        <Button variant="ghost" onClick={startWatchDialog}>
+          {ICON} Watch a video
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div onKeyDown={onKeyDown} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: tokens.gap, minWidth: 0, flexWrap: "wrap" }}>
+        <StatusDot color={state.isPaused ? "#e0a132" : tokens.accent} pulse={!state.isPaused} />
+        <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {state.nowPlaying?.title}
+        </strong>
+        <HostBadge hostUserId={state.hostUserId} />
+        <span style={{ marginLeft: "auto", fontSize: tokens.fontSm, color: tokens.textMuted }}>
+          {formatDuration(duration)}
+        </span>
+      </div>
+
+      <SeekBar position={state.position} duration={duration} disabled={!canSeek} onSeek={seekTo} />
+
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        {/* Exactly one primary action. */}
+        <Button
+          variant="primary"
+          disabled={!isHost}
+          onClick={() => void control(state.isPaused ? "resume" : "pause", refresh)}
+        >
+          {state.isPaused ? "▶ Play" : "⏸ Pause"}
+        </Button>
+
+        {isHost ? (
+          <OverflowMenu
+            items={[
+              { label: "⏭ Skip", onSelect: () => void control("skip", refresh) },
+              {
+                label: "⏹ Stop",
+                danger: true,
+                onSelect: () => {
+                  if (typeof window !== "undefined" && !window.confirm("Stop playback for everyone in this channel?")) return;
+                  void control("stop", refresh);
+                },
+              },
+            ]}
+          />
+        ) : (
+          <Button variant="ghost" onClick={startWatchDialog}>
+            Recommend a video
+          </Button>
+        )}
+
+        <div style={{ marginLeft: "auto" }}>
+          <VolumeControl volume={state.volume} disabled={!isHost} />
+        </div>
+      </div>
+
+      {!isHost && (
+        <span style={{ fontSize: tokens.fontSm, color: tokens.textFaint }}>
+          Only the host can control playback. You can still watch in sync.
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Video surface: the overlay play button exists only while paused. */
+function VideoSurface({ state, isHost, refresh }: { state: PlaybackState; isHost: boolean; refresh: () => void }) {
+  const paused = state.isPaused;
+  const showOverlay = paused && isHost;
+  return (
+    <div
+      style={{
+        position: "relative",
+        width: "100%",
+        aspectRatio: "16 / 9",
+        borderRadius: tokens.radiusCard,
+        border: `1px solid ${tokens.border}`,
+        backgroundColor: "#000",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: tokens.textFaint,
+        fontSize: tokens.fontSm,
+        marginBottom: "10px",
+      }}
+    >
+      {/* The media itself is rendered by the host's stream layer; this is the panel surface. */}
+      {ICON}
+      <button
+        type="button"
+        hidden={!showOverlay}
+        aria-label="Play"
+        onClick={() => void control("resume", refresh)}
+        style={{
+          position: "absolute",
+          inset: 0,
+          margin: "auto",
+          width: "64px",
+          height: "64px",
+          borderRadius: "50%",
+          border: "none",
+          backgroundColor: tokens.accent,
+          color: "#06231f",
+          fontSize: "26px",
+          cursor: "pointer",
+        }}
+      >
+        ▶
+      </button>
+    </div>
+  );
+}
+
+/** TOPBAR_RIGHT — live now-playing + the same role-aware controls, compact. */
 function NowPlayingBadge() {
   const [s, refresh] = usePlayback();
+  const ownUserId = useSharkordState((st) => st.ownUserId, undefined);
+  const isHost = s.hostUserId != null && s.hostUserId === ownUserId;
   const label = s.nowPlaying ? s.nowPlaying.title : "Idle";
   return (
     <div style={{ display: "flex", alignItems: "center", gap: tokens.gap }}>
@@ -105,8 +539,18 @@ function NowPlayingBadge() {
       </Badge>
       {s.nowPlaying && (
         <>
-          <IconButton icon={s.isPaused ? "▶" : "⏸"} title={s.isPaused ? "Resume" : "Pause"} onClick={() => control(s.isPaused ? "resume" : "pause", refresh)} />
-          <IconButton icon="⏭" title="Skip" onClick={() => control("skip", refresh)} />
+          <IconButton
+            icon={s.isPaused ? "▶" : "⏸"}
+            title={s.isPaused ? "Resume" : "Pause"}
+            disabled={!isHost}
+            onClick={() => void control(s.isPaused ? "resume" : "pause", refresh)}
+          />
+          <IconButton
+            icon="⏭"
+            title="Skip"
+            disabled={!isHost}
+            onClick={() => void control("skip", refresh)}
+          />
         </>
       )}
     </div>
@@ -142,67 +586,25 @@ function WatchButton() {
   return <IconButton icon={ICON} title="Watch a YouTube video together (/vid-watch <url>)" onClick={startWatchDialog} />;
 }
 
-/** FULL_SCREEN — queue manager with real playback controls. */
+/** FULL_SCREEN — the player panel: video surface, controls, queue. */
 function QueueManager() {
   const [s, refresh] = usePlayback(4000);
+  const ownUserId = useSharkordState((st) => st.ownUserId, undefined);
+  const isHost = s.hostUserId != null && s.hostUserId === ownUserId;
   const queued = Math.max(0, s.queueCount - (s.nowPlaying ? 1 : 0));
 
   return (
     <Panel title="Vid With Friends — Queue" icon={ICON}>
       <Card title={s.nowPlaying ? (s.isPaused ? "Paused" : "Now Playing") : "Idle"}>
-        {s.nowPlaying ? (
-          <>
-            <div style={{ display: "flex", alignItems: "center", gap: tokens.gap, minWidth: 0 }}>
-              <StatusDot color={s.isPaused ? "#e0a132" : tokens.accent} pulse={!s.isPaused} />
-              <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {s.nowPlaying.title}
-              </strong>
-              <span style={{ marginLeft: "auto", fontSize: tokens.fontSm, color: tokens.textMuted }}>
-                {formatDuration(s.nowPlaying.duration)}
-              </span>
-            </div>
-
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "12px", flexWrap: "wrap" }}>
-              <Button variant="ghost" onClick={() => control(s.isPaused ? "resume" : "pause", refresh)}>
-                {s.isPaused ? "▶ Resume" : "⏸ Pause"}
-              </Button>
-              <Button variant="ghost" onClick={() => control("skip", refresh)}>
-                ⏭ Skip
-              </Button>
-              <Button variant="danger" onClick={() => control("stop", refresh)}>
-                ⏹ Stop
-              </Button>
-              <VolumeSlider volume={s.volume} />
-            </div>
-          </>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-start" }}>
-            <span style={{ color: tokens.textMuted }}>
-              Nothing playing. Start a video without leaving the chat:
-            </span>
-            <Button variant="ghost" onClick={startWatchDialog}>
-              🎬 Watch a video
-            </Button>
-            <span style={{ fontSize: tokens.fontSm, color: tokens.textMuted }}>
-              Same as typing <code>/vid-watch &lt;url&gt;</code>.
-            </span>
-          </div>
-        )}
+        {s.nowPlaying && <VideoSurface state={s} isHost={isHost} refresh={refresh} />}
+        <PlayerControls state={s} isHost={isHost} refresh={refresh} />
       </Card>
 
       <Card title={`Up Next (${queued})`}>
-        <List items={s.upcoming.slice(0, 8).map((t) => <span>{t}</span>)} empty="Queue is empty." />
+        <List items={s.upcoming.slice(0, 8).map((t, i) => <span key={i}>{t}</span>)} empty="Queue is empty." />
       </Card>
     </Panel>
   );
-}
-
-/** "213" -> "3:33" — duration comes from the queue item, not from playback progress. */
-function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "";
-  const m = Math.floor(seconds / 60);
-  const sec = Math.floor(seconds % 60);
-  return `${m}:${String(sec).padStart(2, "0")}`;
 }
 
 /**

@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Host/viewer role model for the Vid panel: `vid:state` now returns `hostUserId`,
+  `position`, `duration` and `canSeek`; only the host (whoever started playback)
+  gets pause/resume/skip/stop/volume/seek, everyone else sees the synchronised
+  state read-only plus a "Recommend a video" entry point
+- `vid:control` op `seek` (seconds, clamped to `[0, duration]`); returns
+  `seek_unsupported` instead of throwing when the pipeline cannot seek
+- Seek support in the stream pipeline (input-side `-ss` for video and audio)
+- Accessible control surface: `Seek` scrubber with `aria-valuetext` ("m:ss of m:ss"),
+  one primary play/pause action, overflow menu (⋯) for skip/stop, mute with
+  `aria-pressed`, keyboard shortcuts (Space, ArrowLeft/Right, M, Escape)
+
 ## [0.3.1] - 2026-07-14
 
 ### Documentation
