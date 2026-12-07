@@ -130,7 +130,7 @@ src/
 
 ## Prerequisites
 
-- [Sharkord](https://github.com/nicanderhery/sharkord) >= 0.0.22
+- [Sharkord](https://github.com/nicanderhery/sharkord) >= 0.0.33
 - **ffmpeg** and **yt-dlp** binaries (see below)
 
 ## Required Binaries

@@ -2,6 +2,7 @@
  * Debug logging utilities.
  */
 import type { PluginContext } from "./settings";
+import { getSettingValue } from "./settings";
 
 /**
  * Log debug messages only if debug mode is enabled.
@@ -9,7 +10,7 @@ import type { PluginContext } from "./settings";
  */
 export const debugLog = (ctx: PluginContext, prefix: string, ...messages: unknown[]): void => {
   try {
-    const debugMode = Boolean(ctx.settings?.get?.("debugMode") ?? false);
+    const debugMode = Boolean(getSettingValue(ctx, "debugMode") ?? false);
     if (debugMode) {
       ctx.log(`[DEBUG] ${prefix}`, ...messages);
     }

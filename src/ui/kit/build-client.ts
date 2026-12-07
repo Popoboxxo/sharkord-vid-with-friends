@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Shared client-bundle builder for Sharkord plugins (v0.0.22).
+ * Shared client-bundle builder for Sharkord plugins (SDK 2, v0.0.33).
  *
  * Bundles `src/client/index.tsx` into `<outdir>/client/index.js` as ESM, with
  * React aliased to the UI-Kit shims so the host's React instance is reused

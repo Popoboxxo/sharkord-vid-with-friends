@@ -1,27 +1,21 @@
 /**
- * Native Sharkord v0.0.22 server entry — sharkord-vid-with-friends.
+ * Sharkord server entry (SDK 2, Sharkord v0.0.33) — sharkord-vid-with-friends.
  *
- * Exports named onLoad/onUnload (the v0.0.22 contract), enables the UI feature
- * and registers server-side actions that the client UI calls via
- * window.__SHARKORD_STORE__.actions.executePluginAction(...).
+ * The host loader `await import()`s this module and requires named exports:
+ * `onLoad` (mandatory), `onUnload` and `onUpgrade` (both optional). There is no
+ * default export and no PluginConfig factory; metadata (name, version, logo)
+ * comes from the manifest.json written by scripts/build.ts.
  *
  * The heavy lifting (queue, streaming, commands, settings) lives in
- * ../plugin-lifecycle; this module only adapts it to the v0.0.22 entry shape.
+ * ../plugin-lifecycle; this module adapts it to the SDK-2 entry shape and
+ * registers the actions the client UI calls through
+ * `window.__SHARKORD_STORE__.actions.executePluginAction(pluginId, name, payload)`.
  */
 
+import type { PluginContext, TInvokerContext } from "@sharkord/plugin-sdk";
+
 import { onLoad as baseOnLoad, onUnload as baseOnUnload } from "../plugin-lifecycle";
-import type { PluginContext as LifecycleContext } from "../utils/settings";
 import { queueManager, syncController } from "../utils/plugin-state";
-
-/** Caller context provided by the host for actions/commands. */
-type Invoker = { userId: number; currentVoiceChannelId?: number };
-
-/** Minimal v0.0.22 context surface this entry uses (kept loose for SDK drift). */
-type ServerCtx = {
-  ui?: { enable?: () => void };
-  actions?: { register?: (action: { name: string; description?: string; execute: (ctx: Invoker, payload: unknown) => Promise<unknown> }) => void };
-  log?: (...a: unknown[]) => void;
-};
 
 /** Snapshot consumed by the client UI (topbar badge + queue card/panel). */
 function snapshot(channelId: number) {
@@ -36,18 +30,17 @@ function snapshot(channelId: number) {
   };
 }
 
-export async function onLoad(ctx: unknown): Promise<void> {
-  await baseOnLoad(ctx as LifecycleContext);
+export async function onLoad(ctx: PluginContext): Promise<void> {
+  await baseOnLoad(ctx);
 
-  const c = ctx as ServerCtx;
-  // v0.0.22: enable client UI slots.
-  c.ui?.enable?.();
+  // Enable the client UI slots served from the client bundle.
+  ctx.ui.enable();
 
   // Read-only live state for the UI.
-  c.actions?.register?.({
+  ctx.actions.register({
     name: "vid:state",
     description: "Return the now-playing snapshot for the caller's voice channel.",
-    async execute(invoker) {
+    async executes(invoker: TInvokerContext) {
       const ch = invoker.currentVoiceChannelId;
       if (!ch) return { channelId: 0, nowPlaying: null, isPaused: false, volume: 100, queueCount: 0, upcoming: [] };
       return snapshot(ch);
@@ -55,10 +48,10 @@ export async function onLoad(ctx: unknown): Promise<void> {
   });
 
   // Playback controls invoked from the topbar / full-screen UI.
-  c.actions?.register?.({
+  ctx.actions.register({
     name: "vid:control",
     description: "Control playback: pause | resume | skip | stop.",
-    async execute(invoker, payload) {
+    async executes(invoker: TInvokerContext, payload) {
       const ch = invoker.currentVoiceChannelId;
       if (!ch) return { error: "not_in_voice" };
       const op = (payload as { op?: string } | undefined)?.op;

@@ -8,21 +8,22 @@
  */
 import path from "path";
 import { readdirSync, statSync } from "fs";
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 
 type PluginContextLike = {
   commands: {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
   log: (...args: unknown[]) => void;
   error: (...args: unknown[]) => void;
   debug: (...args: unknown[]) => void;
-  settings?: {
-    get?: <T = unknown>(key: string) => T | undefined;
+  settings: {
+    get: (key: string) => unknown;
   };
 };
 
@@ -31,8 +32,8 @@ export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
     name: "vid-debug-cache",
     description: "List debug cache files (video/audio) for inspection",
     args: [],
-    execute: async (_invoker, _args) => {
-      const debugEnabled = ctx.settings?.get?.<boolean>("debugMode") ?? false;
+    executes: async (_invoker, _args) => {
+      const debugEnabled = Boolean(ctx.settings.get("debugMode") ?? false);
       if (!debugEnabled) {
         throw new Error("Debug Output is disabled. Enable debugMode in plugin settings before using /vid-debug-cache.");
       }
@@ -52,12 +53,12 @@ export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
 
         // Sort by mod time (newest first)
         const fileStats = files
-          .map((f) => {
+          .map((f: string) => {
             const fullPath = path.join(cacheDir, f);
             const stat = statSync(fullPath);
             return { name: f, bytes: stat.size, mtime: stat.mtimeMs };
           })
-          .sort((a, b) => b.mtime - a.mtime);
+          .sort((a: { mtime: number }, b: { mtime: number }) => b.mtime - a.mtime);
 
         // Format as readable message
         const lines: string[] = [

@@ -3,6 +3,7 @@
  *
  * Referenced by: REQ-006
  */
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { QueueManager } from "../queue/queue-manager";
 
 type PluginContextLike = {
@@ -10,8 +11,8 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
 };
@@ -23,7 +24,7 @@ export const registerQueueCommand = (
   ctx.commands.register({
     name: "vid-queue",
     description: "Show the current video queue",
-    execute: async (invoker) => {
+    executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;
       if (!channelId) {
         throw new Error("You must be in a voice channel to view the queue.");

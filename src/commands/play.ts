@@ -8,6 +8,7 @@
  *
  * Referenced by: REQ-001, REQ-004, REQ-053
  */
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { QueueManager } from "../queue/queue-manager";
 import type { SyncController } from "../sync/sync-controller";
 import { isYouTubeUrl, resolveVideo } from "../stream/yt-dlp";
@@ -17,18 +18,13 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
   log: (...args: unknown[]) => void;
   error: (...args: unknown[]) => void;
   debug: (...args: unknown[]) => void;
-  actions?: {
-    voice?: {
-      join?: (channelId: number) => Promise<void> | void;
-    };
-  };
 };
 
 export const registerPlayCommand = (
@@ -47,7 +43,7 @@ export const registerPlayCommand = (
         required: true,
       },
     ],
-    execute: async (invoker, args) => {
+    executes: async (invoker, args) => {
       const channelId = invoker.currentVoiceChannelId;
       if (!channelId) {
         throw new Error("You must be in a voice channel to watch videos.");
@@ -70,8 +66,13 @@ export const registerPlayCommand = (
       }
 
       // REQ-053-A: Sofortiger Channel-Join mit LOADING-Anzeige
+      // TODO(sdk2): `ctx.actions.voice.join` existiert in SDK 2 (Sharkord v0.0.33)
+      // nicht mehr. Der Host joint die Voice-Runtime über die Stream-Registrierung
+      // in services/streaming.ts. Dieser Probe bleibt als No-Op für alte Hosts.
       try {
-        const joinFn = ctx.actions?.voice?.join;
+        const joinFn = (
+          ctx as { actions?: { voice?: { join?: (channelId: number) => Promise<void> | void } } }
+        ).actions?.voice?.join;
         if (typeof joinFn === "function") {
           await Promise.resolve(joinFn(channelId));
           ctx.log(`[watch] Bot joined channel ${channelId}`);

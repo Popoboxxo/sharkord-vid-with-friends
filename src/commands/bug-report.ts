@@ -9,6 +9,7 @@
  */
 import { readFileSync, existsSync } from "fs";
 import path from "path";
+import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 
 const GITHUB_REPO = "popoboxxo/sharkord-vid-with-friends";
 const GITHUB_API = "https://api.github.com";
@@ -22,14 +23,14 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
-      args?: { name: string; description?: string; type: string; required?: boolean }[];
-      execute: (invoker: { userId: number; currentVoiceChannelId?: number }, args: TArgs) => Promise<unknown>;
+      args?: TCommandArg[];
+      executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
   log: (...args: unknown[]) => void;
   error: (...args: unknown[]) => void;
-  settings?: {
-    get?: <T = unknown>(key: string) => T | undefined;
+  settings: {
+    get: (key: string) => unknown;
   };
 };
 
@@ -46,7 +47,7 @@ const readLogTail = (filename: string, lineCount: number): string => {
   const logPath = path.join(homeDir, ".config", "sharkord", "logs", filename);
   if (!existsSync(logPath)) return `(${filename} not found)`;
   try {
-    const lines = readFileSync(logPath, "utf-8").split("\n").filter((l) => l.trim().length > 0);
+    const lines = readFileSync(logPath, "utf-8").split("\n").filter((l: string) => l.trim().length > 0);
     return lines.slice(-lineCount).map(anonymizeLogLine).join("\n");
   } catch {
     return `(could not read ${filename})`;
@@ -178,7 +179,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
         required: true,
       },
     ],
-    execute: async (_invoker, args) => {
+    executes: async (_invoker, args) => {
       const description = args.description?.trim();
       if (!description) {
         throw new Error("Please describe the problem: /vid-bugreport <description>");
@@ -187,7 +188,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
       const settingKeys = ["videoBitrate", "audioBitrate", "defaultVolume", "syncMode", "fullDownloadMode", "debugMode"];
       const settings: Record<string, unknown> = {};
       for (const key of settingKeys) {
-        settings[key] = ctx.settings?.get?.(key) ?? "(not set)";
+        settings[key] = ctx.settings.get(key) ?? "(not set)";
       }
 
       const version = readPluginVersion();
@@ -196,7 +197,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
       const errorLogs = readLogTail("error.log", LOG_LINES_SHORT);
       const issueTitle = `[User Report] ${description.substring(0, 80)}`;
 
-      const token = ctx.settings?.get?.<string>("githubToken");
+      const token = ctx.settings.get("githubToken") as string | undefined;
 
       if (token?.trim()) {
         // With token: post full issue directly

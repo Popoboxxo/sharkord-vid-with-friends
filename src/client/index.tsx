@@ -1,5 +1,5 @@
 /**
- * Native Sharkord v0.0.22 client entry — sharkord-vid-with-friends.
+ * Native Sharkord v0.0.33 client entry (plugin SDK 2) — sharkord-vid-with-friends.
  *
  * Exports `components` (slot → React component[]). Rendered by the host with NO
  * props; live state comes from the server via callAction("vid:state") and
@@ -137,6 +137,10 @@ function QueueManager() {
   );
 }
 
+/**
+ * SDK 2 slot ids (PluginSlot enum in @sharkord/shared). Lowercase strings, not
+ * the old UPPERCASE constants.
+ */
 export const components = {
   topbar_right: [NowPlayingBadge],
   home_screen: [QueueCard],
