@@ -533,9 +533,23 @@ function NowPlayingBadge() {
   const isHost = s.hostUserId != null && s.hostUserId === ownUserId;
   const label = s.nowPlaying ? s.nowPlaying.title : "Idle";
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: tokens.gap }}>
+    <div style={{ display: "flex", alignItems: "center", gap: tokens.gap, minWidth: 0, maxWidth: 320, overflow: "hidden" }}>
       <Badge icon={ICON} tone={s.nowPlaying ? "accent" : "muted"}>
-        {label}
+        {/* R7: TOPBAR_RIGHT shares its row with other plugins — a long video title
+            must not push pause/skip or the neighbours out of the bar. */}
+        <span
+          title={label}
+          style={{
+            display: "inline-block",
+            maxWidth: 190,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            verticalAlign: "bottom",
+          }}
+        >
+          {label}
+        </span>
       </Badge>
       {s.nowPlaying && (
         <>
