@@ -132,6 +132,20 @@ describe("Plugin entrypoint lifecycle", () => {
     onUnload(ctx as never);
   });
 
+  it("[REQ-017] should register the stream HTTP route the viewer reads", async () => {
+    const ctx = createMockPluginContext();
+
+    await onServerLoad(ctx as never);
+
+    // The <video> in FULL_SCREEN cannot send the session token, so the route
+    // is public and serves only files of the running stream (hls-serving.ts).
+    const route = ctx.http.registered.get("GET /stream/*");
+    expect(route).toBeDefined();
+    expect(route!.options).toBeUndefined();
+
+    onUnload(ctx as never);
+  });
+
   it("[REQ-039] should register setting:set event listener", async () => {
     const ctx = createMockPluginContext();
 

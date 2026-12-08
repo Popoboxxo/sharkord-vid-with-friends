@@ -96,6 +96,12 @@ export type SpawnFfmpegOptions = {
   startOffsetSeconds?: number;
   /** Video pipeline: `copy` forwards the source H.264, `transcode` re-encodes. */
   videoPipelineMode?: "copy" | "transcode";
+  /**
+   * Extra directory the video is written to as HLS beside the RTP output, so
+   * the plugin's own viewer can serve it. The RTP output is what the voice
+   * channel hears; this is only a copy for playback in the plugin UI.
+   */
+  hlsOutputDir?: string;
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
   onEnd?: () => void;

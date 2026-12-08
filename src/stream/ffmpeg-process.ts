@@ -29,6 +29,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     volume = 1, syncDelayMs = 0, debugEnabled = false, waitForDownloadComplete,
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
     onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
+    hlsOutputDir,
     loggers, onPhaseChange, onEnd,
   } = options;
 
@@ -97,6 +98,8 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
     startOffsetSeconds,
+    // Only a video tee needs a directory; the audio process ignores it.
+    ...(streamType === "video" && hlsOutputDir ? { hlsOutputDir } : {}),
   };
   const args = streamType === "video"
     ? (videoPipelineMode === "copy"

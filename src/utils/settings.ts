@@ -35,7 +35,7 @@ export type PluginLogger = SharkordPluginContext["logger"];
 
 export type PluginContext = Pick<
   SharkordPluginContext,
-  "logger" | "events" | "voice" | "settings"
+  "logger" | "events" | "voice" | "settings" | "dataPath" | "http"
 > & {
   commands: {
     // Method syntax on purpose: TS compares method parameters bivariantly, so

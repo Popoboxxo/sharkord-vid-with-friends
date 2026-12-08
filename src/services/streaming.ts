@@ -22,6 +22,7 @@ import { createStreamSyncContext, markTrackReady, handleTrackEnd, collectDriftSa
 import { createMediasoupProducers, resolveVideoCodecSource } from "./streaming-setup";
 import { monitorProducers, scheduleHealthCheck } from "./monitoring";
 import { queueManager } from "../utils/plugin-state";
+import { markHlsEnded, openHlsDir } from "../stream/hls-serving";
 
 export const startStream = async (
   ctx: PluginContext,
@@ -87,6 +88,10 @@ export const startStream = async (
     const sync = createStreamSyncContext(channelId, fullDownloadMode, audioSyncDelayMs);
     const syncStartSignal = new Promise<void>((resolve) => { sync.resolveSyncStart = resolve; });
 
+    // The plugin's own viewer plays this HLS copy; the RTP output below is what
+    // the voice channel hears. dataPath survives updates, the playlist does not.
+    const hls = openHlsDir(ctx.dataPath, channelId);
+
     const phaseCallbackRef: { fn: ((phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void) | null } = { fn: null };
 
     const videoPromise = spawnFfmpeg({
@@ -100,6 +105,7 @@ export const startStream = async (
       ssrc: (videoProducer as any).rtpParameters?.encodings?.[0]?.ssrc || 1,
       bitrate: videoBitrate,
       videoPipelineMode,
+      hlsOutputDir: hls.dir,
       // No plugin-side debug switch anymore: debug output goes through
       // logger.debug, and the host decides what it keeps.
       debugEnabled: true,
@@ -118,6 +124,8 @@ export const startStream = async (
       loggers,
       onEnd: async () => {
         ctx.logger.log(`[stream:${channelId}] Video ffmpeg ended`);
+        // The playlist is kept for a final read, but no more segments arrive.
+        markHlsEnded(channelId);
         await handleTrackEnd(ctx, sync, "video", streamManager, syncController);
       },
     });

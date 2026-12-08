@@ -13,7 +13,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, IconButton, Panel, List, StatusDot, tokens } from "../ui/kit";
-import { callAction, getStore, useSharkordState } from "../ui/kit/store";
+import { callAction, getStore, PLUGIN_ID, useSharkordState } from "../ui/kit/store";
+import { VideoStage } from "./video-stage";
 
 const ICON = "🎬";
 
@@ -478,54 +479,6 @@ function PlayerControls({
   );
 }
 
-/** Video surface: the overlay play button exists only while paused. */
-function VideoSurface({ state, isHost, refresh }: { state: PlaybackState; isHost: boolean; refresh: () => void }) {
-  const paused = state.isPaused;
-  const showOverlay = paused && isHost;
-  return (
-    <div
-      style={{
-        position: "relative",
-        width: "100%",
-        aspectRatio: "16 / 9",
-        borderRadius: tokens.radiusCard,
-        border: `1px solid ${tokens.border}`,
-        backgroundColor: "#000",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: tokens.textFaint,
-        fontSize: tokens.fontSm,
-        marginBottom: "10px",
-      }}
-    >
-      {/* The media itself is rendered by the host's stream layer; this is the panel surface. */}
-      {ICON}
-      <button
-        type="button"
-        hidden={!showOverlay}
-        aria-label="Play"
-        onClick={() => void control("resume", refresh)}
-        style={{
-          position: "absolute",
-          inset: 0,
-          margin: "auto",
-          width: "64px",
-          height: "64px",
-          borderRadius: "50%",
-          border: "none",
-          backgroundColor: tokens.accent,
-          color: "#06231f",
-          fontSize: "26px",
-          cursor: "pointer",
-        }}
-      >
-        ▶
-      </button>
-    </div>
-  );
-}
-
 /** TOPBAR_RIGHT — live now-playing + the same role-aware controls, compact. */
 function NowPlayingBadge() {
   const [s, refresh] = usePlayback();
@@ -586,17 +539,28 @@ function WatchButton() {
   return <IconButton icon={ICON} title="Watch a YouTube video together (/vid-watch <url>)" onClick={startWatchDialog} />;
 }
 
-/** FULL_SCREEN — the player panel: video surface, controls, queue. */
+/** FULL_SCREEN — the player panel: the stage, controls, queue. */
 function QueueManager() {
   const [s, refresh] = usePlayback(4000);
   const ownUserId = useSharkordState((st) => st.ownUserId, undefined);
   const isHost = s.hostUserId != null && s.hostUserId === ownUserId;
   const queued = Math.max(0, s.queueCount - (s.nowPlaying ? 1 : 0));
+  // The stage plays the HLS copy the server serves for this channel (see
+  // video-stage.tsx for why a <video> is fed a URL and not a MediaStreamTrack).
+  const channelId = useSharkordState((st) => st.currentVoiceChannelId, undefined);
+  const stageActive = s.nowPlaying !== null && channelId != null;
+  const stageSrc = channelId != null ? `/plugins/${PLUGIN_ID}/stream/${channelId}/index.m3u8` : undefined;
 
   return (
     <Panel title="Vid With Friends — Queue" icon={ICON}>
       <Card title={s.nowPlaying ? (s.isPaused ? "Paused" : "Now Playing") : "Idle"}>
-        {s.nowPlaying && <VideoSurface state={s} isHost={isHost} refresh={refresh} />}
+        <VideoStage
+          active={stageActive}
+          src={stageSrc}
+          paused={s.isPaused}
+          isHost={isHost}
+          onResume={() => void control("resume", refresh)}
+        />
         <PlayerControls state={s} isHost={isHost} refresh={refresh} />
       </Card>
 

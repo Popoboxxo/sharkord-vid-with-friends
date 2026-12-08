@@ -16,10 +16,12 @@
  * "recommend a video" affordance in the UI.
  */
 
+import type { IncomingMessage, ServerResponse } from "http";
 import type { PluginContext, TInvokerContext } from "@sharkord/plugin-sdk";
 
 import { onLoad as baseOnLoad, onUnload as baseOnUnload } from "../plugin-lifecycle";
 import { queueManager, streamManager, syncController } from "../utils/plugin-state";
+import { getHlsEntry, serveHlsFile, writeFallbackPlaylist } from "../stream/hls-serving";
 
 /** Snapshot consumed by the client UI (topbar badge + queue card/panel). */
 function snapshot(channelId: number) {
@@ -52,11 +54,52 @@ function isHost(invoker: TInvokerContext, channelId: number): boolean {
 
 const notHost = (hostUserId: number | null) => ({ error: "not_host", hostUserId });
 
+/** The HLS playlist is what the viewer <video> attaches to; see hls-serving.ts. */
+const STREAM_ROUTE_PREFIX = "/stream/";
+
+/**
+ * `/stream/<channelId>/<file>` serves the running stream to the plugin's own
+ * viewer. Registered public on purpose: a <video> element cannot send the
+ * session token, and the files only exist while this plugin streams in that
+ * voice channel. Everything else (state, controls) stays behind actions.
+ */
+const handleStreamRoute = async (req: IncomingMessage, res: ServerResponse) => {
+  const url = req.url ?? "";
+  const path = url.split("?")[0] ?? "";
+  const rest = path.startsWith(STREAM_ROUTE_PREFIX) ? path.slice(STREAM_ROUTE_PREFIX.length) : "";
+  const [channelRaw, ...fileParts] = rest.split("/");
+  const channelId = Number(channelRaw);
+  const file = fileParts.join("/");
+
+  if (!Number.isInteger(channelId) || channelId <= 0 || !file) {
+    res.writeHead(400, { "Content-Type": "text/plain" });
+    res.end("expected /stream/<channelId>/<file>");
+    return;
+  }
+
+  const entry = getHlsEntry(channelId);
+  if (!entry) {
+    res.writeHead(404, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+    res.end("no stream in this channel");
+    return;
+  }
+
+  // A directory with segments but no playlist yet still gets a picture.
+  if (file === "index.m3u8") writeFallbackPlaylist(entry);
+
+  await serveHlsFile(req, res, entry, file);
+};
+
 export async function onLoad(ctx: PluginContext): Promise<void> {
   await baseOnLoad(ctx);
 
   // Enable the client UI slots served from the client bundle.
   ctx.ui.enable();
+
+  // The viewer's <video> reads the stream from here (see video-stage.tsx).
+  // A single '*' is the only wildcard the route registry supports (no params),
+  // so the channel and file name are parsed in the handler.
+  ctx.http.get("/stream/*", (req, res) => handleStreamRoute(req, res));
 
   // Read-only live state for the UI.
   ctx.actions.register({

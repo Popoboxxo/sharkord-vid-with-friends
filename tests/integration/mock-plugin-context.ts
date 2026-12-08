@@ -206,6 +206,7 @@ export const createMockRouter = (
 
 export type MockPluginContext = {
   path: string;
+  dataPath: string;
   logger: {
     log: (...args: unknown[]) => void;
     debug: (...args: unknown[]) => void;
@@ -269,6 +270,15 @@ export type MockPluginContext = {
     /** Number of enable() calls (for assertions) */
     enableCalls: number;
   };
+
+  http: {
+    /** SDK 2: plugin routes served under /plugins/<pluginId>. */
+    register: (method: string, routePath: string, handler: unknown, options?: unknown) => void;
+    get: (routePath: string, handler: unknown, options?: unknown) => void;
+    post: (routePath: string, handler: unknown, options?: unknown) => void;
+    /** Every registered route (for assertions + invocation) */
+    registered: Map<string, { method: string; path: string; handler: unknown; options?: unknown }>;
+  };
 };
 
 export const createMockPluginContext = (): MockPluginContext => {
@@ -286,10 +296,16 @@ export const createMockPluginContext = (): MockPluginContext => {
   const settingsStore = new Map<string, string | number | boolean>();
   const joinAttempts: number[] = [];  /* REQ-053: Track join attempts separate from voice */
 
+  const registeredHttpRoutes = new Map<
+    string,
+    { method: string; path: string; handler: unknown; options?: unknown }
+  >();
+
   let streamIdCounter = 0;
 
   const ctx: MockPluginContext = {
     path: "/mock/plugin/path",
+    dataPath: "/mock/plugin/data",
 
     // Mirrors the SDK-2 surface: only the logger namespace exists, and it is
     // the single sink the recorded `logs` array observes.
@@ -407,6 +423,19 @@ export const createMockPluginContext = (): MockPluginContext => {
       get enableCalls() {
         return enableCalls;
       },
+    },
+
+    http: {
+      register(method: string, routePath: string, handler: unknown, options?: unknown) {
+        registeredHttpRoutes.set(`${method.toUpperCase()} ${routePath}`, { method, path: routePath, handler, options });
+      },
+      get(routePath: string, handler: unknown, options?: unknown) {
+        this.register("GET", routePath, handler, options);
+      },
+      post(routePath: string, handler: unknown, options?: unknown) {
+        this.register("POST", routePath, handler, options);
+      },
+      registered: registeredHttpRoutes,
     },
   };
 

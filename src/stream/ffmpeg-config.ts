@@ -58,13 +58,14 @@ export const buildYtDlpDownloadCmd = (options: YtDlpDownloadOptions & { outputPa
 /**
  * Build ffmpeg args for streaming video via RTP directly from a source URL. (REQ-002)
  */
-export const buildVideoStreamArgs = (options: VideoStreamOptions): string[] => {
+export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDir?: string }): string[] => {
   const {
     inputPath, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     realtimeReading = true,
     fullDownloadMode = false,
     debugEnabled = false,
     startOffsetSeconds = 0,
+    hlsOutputDir,
   } = options;
   const bitrateNorm = normalizeBitrate(bitrate);
 
@@ -87,6 +88,19 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions): string[] => {
       "-max_muxing_queue_size", "9999",
     ];
   }
+
+  // Optional HLS copy of the same video for the plugin's own viewer. Kept as a
+  // separate output so the RTP path (what the voice channel hears) is unchanged.
+  const hlsFlags = hlsOutputDir
+    ? [
+        "-f", "hls",
+        "-hls_time", "2",
+        "-hls_list_size", "6",
+        "-hls_flags", "delete_segments+independent_segments",
+        "-hls_segment_filename", `${hlsOutputDir}/seg-%d.ts`,
+        `${hlsOutputDir}/index.m3u8`,
+      ]
+    : [];
 
   return [
     "-hide_banner",
@@ -114,6 +128,7 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions): string[] => {
     "-ssrc", String(ssrc),
     "-f", "rtp",
     `rtp://${rtpHost}:${rtpPort}?pkt_size=1200`,
+    ...hlsFlags,
   ];
 };
 
