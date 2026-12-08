@@ -63,10 +63,13 @@ const STREAM_ROUTE_PREFIX = "/stream/";
  * session token, and the files only exist while this plugin streams in that
  * voice channel. Everything else (state, controls) stays behind actions.
  */
-const handleStreamRoute = async (req: IncomingMessage, res: ServerResponse) => {
+export const handleStreamRoute = async (req: IncomingMessage, res: ServerResponse) => {
   const url = req.url ?? "";
   const path = url.split("?")[0] ?? "";
-  const rest = path.startsWith(STREAM_ROUTE_PREFIX) ? path.slice(STREAM_ROUTE_PREFIX.length) : "";
+  // The host mounts plugin routes under /plugins/<pluginId>, so the marker is
+  // not at the start of the path: find it and take everything after it.
+  const markerAt = path.indexOf(STREAM_ROUTE_PREFIX);
+  const rest = markerAt >= 0 ? path.slice(markerAt + STREAM_ROUTE_PREFIX.length) : "";
   const [channelRaw, ...fileParts] = rest.split("/");
   const channelId = Number(channelRaw);
   const file = fileParts.join("/");
