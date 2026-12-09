@@ -102,6 +102,12 @@ export type SpawnFfmpegOptions = {
    * channel hears; this is only a copy for playback in the plugin UI.
    */
   hlsOutputDir?: string;
+  /**
+   * Audio source for the HLS copy only. The video process runs with `-an`
+   * (the room's audio comes from the separate audio producer), so the viewer
+   * player would be silent without its own audio input.
+   */
+  hlsAudioSource?: string;
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
   onEnd?: () => void;

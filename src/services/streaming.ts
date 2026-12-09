@@ -106,6 +106,8 @@ export const startStream = async (
       bitrate: videoBitrate,
       videoPipelineMode,
       hlsOutputDir: hls.dir,
+      // The player needs its own audio: this process runs with `-an`.
+      hlsAudioSource: item.audioUrl,
       // No plugin-side debug switch anymore: debug output goes through
       // logger.debug, and the host decides what it keeps.
       debugEnabled: true,

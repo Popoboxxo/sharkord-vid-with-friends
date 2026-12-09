@@ -719,3 +719,46 @@ describe("ffmpeg", () => {
     });
   });
 });
+
+describe("viewer HLS output", () => {
+  const base = {
+    inputPath: "/tmp/v.mp4",
+    rtpHost: "127.0.0.1",
+    rtpPort: 40000,
+    payloadType: 96,
+    ssrc: 123,
+    bitrate: "3000k",
+  };
+
+  it("carries its own audio track when an audio source is given", () => {
+    const args = buildVideoStreamArgs({
+      ...base,
+      hlsOutputDir: "/data/vid-hls/13",
+      hlsAudioSource: "https://example.invalid/audio.m4a",
+    });
+
+    // second input for the player copy
+    expect(args.filter((a) => a === "https://example.invalid/audio.m4a")).toHaveLength(1);
+    // explicit audio mapping only for the HLS output
+    expect(args).toContain("-map");
+    expect(args[args.indexOf("-map") + 1]).toBe("0:v:0");
+    expect(args[args.indexOf("-map", args.indexOf("-map") + 1) + 1]).toBe("1:a:0");
+    expect(args).toContain("aac");
+    // the room's RTP output stays video-only
+    expect(args).toContain("-an");
+  });
+
+  it("stays video-only without an audio source", () => {
+    const args = buildVideoStreamArgs({ ...base, hlsOutputDir: "/data/vid-hls/13" });
+    expect(args).not.toContain("1:a:0");
+    expect(args).toContain("-f");
+  });
+
+  it("copy mode serves the player too", () => {
+    const args = buildVideoCopyArgs({ ...base, hlsOutputDir: "/data/vid-hls/13" });
+    const hlsAt = args.indexOf("hls");
+    expect(hlsAt).toBeGreaterThan(-1);
+    expect(args).toContain("-hls_time");
+    expect(args[args.indexOf("-hls_time") + 1]).toBe("1");
+  });
+});

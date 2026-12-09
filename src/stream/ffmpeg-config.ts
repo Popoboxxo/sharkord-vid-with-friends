@@ -56,9 +56,33 @@ export const buildYtDlpDownloadCmd = (options: YtDlpDownloadOptions & { outputPa
 };
 
 /**
+ * The viewer copy as its own ffmpeg output.
+ *
+ * Low latency on purpose: one-second segments, a four-segment window, finished
+ * segments deleted immediately, and `omit_endlist` so players keep treating the
+ * playlist as live. When an audio source is given, the copy carries its own
+ * audio track — the video process runs with `-an`, so the player would be silent
+ * otherwise (the room hears the separate audio producer).
+ */
+const buildHlsOutput = (dir: string | undefined, audioSource: string | undefined): string[] =>
+  dir
+    ? [
+        ...(audioSource ? ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "96k"] : []),
+        "-f", "hls",
+        "-hls_time", "1",
+        "-hls_list_size", "4",
+        "-hls_flags", "delete_segments+independent_segments+omit_endlist",
+        "-hls_segment_filename", `${dir}/seg-%d.ts`,
+        `${dir}/index.m3u8`,
+      ]
+    : [];
+
+/**
  * Build ffmpeg args for streaming video via RTP directly from a source URL. (REQ-002)
  */
-export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDir?: string }): string[] => {
+export const buildVideoStreamArgs = (
+  options: VideoStreamOptions & { hlsOutputDir?: string; hlsAudioSource?: string },
+): string[] => {
   const {
     inputPath, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     realtimeReading = true,
@@ -66,6 +90,7 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDi
     debugEnabled = false,
     startOffsetSeconds = 0,
     hlsOutputDir,
+    hlsAudioSource,
   } = options;
   const bitrateNorm = normalizeBitrate(bitrate);
 
@@ -89,21 +114,7 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDi
     ];
   }
 
-  // Optional HLS copy of the same video for the plugin's own viewer. Kept as a
-  // separate output so the RTP path (what the voice channel hears) is unchanged.
-  // Tuned for low latency: one-second segments, a four-segment window, finished
-  // segments deleted immediately. `omit_endlist` keeps the playlist a live
-  // playlist so players re-fetch it instead of treating the stream as finished.
-  const hlsFlags = hlsOutputDir
-    ? [
-        "-f", "hls",
-        "-hls_time", "1",
-        "-hls_list_size", "4",
-        "-hls_flags", "delete_segments+independent_segments+omit_endlist",
-        "-hls_segment_filename", `${hlsOutputDir}/seg-%d.ts`,
-        `${hlsOutputDir}/index.m3u8`,
-      ]
-    : [];
+  const hlsFlags = buildHlsOutput(hlsOutputDir, hlsAudioSource);
 
   return [
     "-hide_banner",
@@ -114,6 +125,7 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDi
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
     "-i", inputPath,
+    ...(hlsOutputDir && hlsAudioSource ? ["-i", hlsAudioSource] : []),
     "-an",
     ...avSyncFlags,
     "-c:v", "libx264",
@@ -145,11 +157,15 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDi
  * the browser receiving it does decode and drops a track whose declared
  * profile contradicts its SPS without any visible error.
  */
-export const buildVideoCopyArgs = (options: VideoStreamOptions): string[] => {
+export const buildVideoCopyArgs = (
+  options: VideoStreamOptions & { hlsOutputDir?: string; hlsAudioSource?: string },
+): string[] => {
   const {
     inputPath, rtpHost, rtpPort, payloadType, ssrc,
     realtimeReading = true,
     startOffsetSeconds = 0,
+    hlsOutputDir,
+    hlsAudioSource,
   } = options;
 
   const realtimeFlags = realtimeReading ? ["-re"] : [];
@@ -170,6 +186,7 @@ export const buildVideoCopyArgs = (options: VideoStreamOptions): string[] => {
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
     "-i", inputPath,
+    ...(hlsOutputDir && hlsAudioSource ? ["-i", hlsAudioSource] : []),
     "-an",
     ...avSyncFlags,
     "-c:v", "copy",
@@ -179,6 +196,7 @@ export const buildVideoCopyArgs = (options: VideoStreamOptions): string[] => {
     "-ssrc", String(ssrc),
     "-f", "rtp",
     `rtp://${rtpHost}:${rtpPort}?pkt_size=1200`,
+    ...buildHlsOutput(hlsOutputDir, hlsAudioSource),
   ];
 };
 
