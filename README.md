@@ -70,6 +70,26 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | **Audio Bitrate** | Number | `128` | Audio bitrate (kbps) for RTP streaming (e.g., 128, 192) |
 | **Default Volume** | Number | `75` | Default playback volume (0-100) |
 | **Full Download Mode** | Boolean | `false` | If enabled, wait for full video download before playback; if disabled, play during download |
+| **Video Pipeline** | Select | `transcode` | `transcode` re-encodes (libx264 Baseline, works everywhere); `copy` passes the source bitstream through (cheapest CPU, the source profile must be playable) |
+| **Low Latency** | Boolean | `false` | Transcode only: force a 1 s keyframe grid so viewer HLS segments really are 1 s. Does nothing in copy mode (see below) |
+
+### Viewer latency: copy mode is bounded by the source GOP
+
+The viewer player gets its stream as HLS. ffmpeg only ends an HLS segment on a
+keyframe, so with `-hls_time 1` the *real* segment length is the distance
+between two keyframes:
+
+| Pipeline | Keyframes | Measured segment duration |
+|----------|-----------|---------------------------|
+| `copy` | inherited from the source (YouTube: ~8 s GOP) | **8 s** (`#EXT-X-TARGETDURATION:8`) |
+| `transcode` | x264 default (~10 s) | **10 s** |
+| `transcode` + Low Latency | forced every 25 frames (`-g 25 -keyint_min 25`) | **1 s** (`#EXT-X-TARGETDURATION:1`) |
+
+So in copy mode `-hls_time 1` is physically unenforceable: ffmpeg cannot cut
+between two keyframes without decoding and re-encoding, which is exactly what
+copy mode avoids. Lowest latency therefore costs CPU: switch the pipeline to
+`transcode` and enable Low Latency. Copy mode stays the cheapest option and is
+the right choice when ~8 s of buffer is acceptable.
 
 ### Debug Output (REQ-026)
 

@@ -29,7 +29,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     volume = 1, syncDelayMs = 0, debugEnabled = false, waitForDownloadComplete,
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
     onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
-    hlsOutputDir, hlsAudioSource,
+    hlsOutputDir, hlsAudioSource, lowLatency = false,
     loggers, onPhaseChange, onEnd,
   } = options;
 
@@ -99,7 +99,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
     startOffsetSeconds,
     // Only a video tee needs a directory; the audio process ignores it.
-    ...(streamType === "video" && hlsOutputDir ? { hlsOutputDir, hlsAudioSource } : {}),
+    ...(streamType === "video" && hlsOutputDir ? { hlsOutputDir, hlsAudioSource, lowLatency } : {}),
   };
   const args = streamType === "video"
     ? (videoPipelineMode === "copy"

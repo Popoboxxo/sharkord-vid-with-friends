@@ -61,6 +61,7 @@ export type EffectivePluginSettings = {
   syncMode: SyncMode;
   fullDownloadMode: boolean;
   videoPipelineMode: VideoPipelineMode;
+  lowLatency: boolean;
 };
 
 export type EffectiveSettingsSnapshot = {
@@ -70,6 +71,7 @@ export type EffectiveSettingsSnapshot = {
   syncMode: SyncMode;
   fullDownloadMode: boolean;
   videoPipelineMode: VideoPipelineMode;
+  lowLatency: boolean;
 };
 
 // ---- State ----
@@ -143,6 +145,9 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
     if (key === "videoPipelineMode") {
       override.videoPipelineMode = value === "copy" ? "copy" : "transcode";
     }
+    if (key === "lowLatency") {
+      override.lowLatency = parseBooleanSetting(value, false);
+    }
   };
 
   if (typeof payload.key === "string" && "value" in payload) {
@@ -175,6 +180,8 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
   const resolvedVideoPipelineMode =
     runtimeSettingsOverrides.videoPipelineMode ??
     (rawVideoPipelineMode === "copy" ? "copy" : "transcode");
+  const rawLowLatency = getSettingValue(ctx, "lowLatency");
+  const resolvedLowLatency = runtimeSettingsOverrides.lowLatency ?? rawLowLatency;
 
   const videoBitrateKbps = Number.isFinite(resolvedVideoBitrate)
     ? clampNumber(Number(resolvedVideoBitrate), 1000, 12000)
@@ -196,6 +203,7 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
     syncMode,
     fullDownloadMode,
     videoPipelineMode: resolvedVideoPipelineMode,
+    lowLatency: parseBooleanSetting(resolvedLowLatency, false),
   };
 };
 
@@ -206,6 +214,7 @@ export const toSettingsSnapshot = (effective: EffectivePluginSettings): Effectiv
   syncMode: effective.syncMode,
   fullDownloadMode: effective.fullDownloadMode,
   videoPipelineMode: effective.videoPipelineMode,
+  lowLatency: effective.lowLatency,
 });
 
 export const diffSettingsSnapshot = (
@@ -219,6 +228,7 @@ export const diffSettingsSnapshot = (
     "syncMode",
     "fullDownloadMode",
     "videoPipelineMode",
+    "lowLatency",
   ];
 
   const changes: Array<{ key: keyof EffectiveSettingsSnapshot; from: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot]; to: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot] }> = [];
@@ -251,7 +261,7 @@ export const logSettingsSnapshot = (
   ctx.logger.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
   ctx.logger.log(
     `[${PLUGIN_NAME}] [Settings:Readable]`,
-    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode} | videoPipelineMode=${effective.videoPipelineMode}`
+    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode} | videoPipelineMode=${effective.videoPipelineMode} | lowLatency=${effective.lowLatency}`
   );
 
   if (changes.length > 0) {

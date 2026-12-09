@@ -131,6 +131,14 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
         { value: "copy", label: "Copy (Passthrough, Quell-Profil)" },
       ],
     },
+    {
+      key: "lowLatency",
+      name: "Niedrige Latenz (1-s-Segmente erzwingen)",
+      type: "boolean",
+      description:
+        "Only affects the viewer player, and only in Transcode mode: forces a 1 s keyframe grid so HLS segments really are 1 s long (lowest latency, more CPU). In Copy mode it does nothing: segments can only end on a keyframe of the source, so a YouTube source with an ~8 s GOP yields ~8 s segments no matter what. Has no effect on the voice channel stream.",
+      defaultValue: false,
+    },
     // Migration note: the plugin's own `debugMode` setting is gone. SDK 2
     // diagnostics always go through ctx.logger.debug and the host does the
     // filtering (no per-plugin setting needed). A stale `debugMode` row in the

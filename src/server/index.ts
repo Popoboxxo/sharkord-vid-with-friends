@@ -29,7 +29,23 @@ let pluginCtx: PluginContext | null = null;
 
 /** Whether the viewer wants the corner stats line (admin setting, default on). */
 const showStatsSetting = (): boolean =>
-  pluginCtx ? (getSettingValue<boolean>(pluginCtx, "showPlayerStats") ?? true) : true;
+  pluginCtx ? safeSetting(() => getSettingValue<boolean>(pluginCtx!, "showPlayerStats"), true) : true;
+
+/**
+ * Read one setting without ever throwing.
+ *
+ * The host accessor can throw (unknown key after a downgrade, a settings store
+ * that is not ready yet). A snapshot built from it must survive that: an
+ * exception here would reject `vid:state`, the UI's poll would get nothing and
+ * the panel would go blank instead of just losing one stat line.
+ */
+const safeSetting = <T>(read: () => T | undefined, fallback: T): T => {
+  try {
+    return read() ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
 
 function snapshot(channelId: number) {
   const state = queueManager.getState(channelId);

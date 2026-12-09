@@ -49,7 +49,7 @@ describe("ffmpeg", () => {
       expect(args).toContain("123456");
     });
 
-    it("[REQ-002] should include video-only flag (no audio)", () => {
+    it("[REQ-002] should map video only for the RTP output", () => {
       const args = buildVideoStreamArgs({
         inputPath: "/tmp/video.mp4",
         rtpHost: "127.0.0.1",
@@ -59,7 +59,13 @@ describe("ffmpeg", () => {
         bitrate: "2000k",
       });
 
-      expect(args).toContain("-an"); // no audio
+      // An explicit map per output is what keeps audio out of the RTP muxer;
+      // a global `-an` would also mute the viewer HLS output.
+      const rtp = args.findIndex((a) => a.includes("127.0.0.1:40001"));
+      expect(rtp).toBeGreaterThan(-1);
+      expect(args.slice(0, rtp)).toContain("-map");
+      expect(args.slice(0, rtp)).toContain("0:v:0");
+      expect(args.slice(0, rtp)).not.toContain("1:a:0");
     });
 
     it("[REQ-002] should use inputPath for file input", () => {
@@ -183,7 +189,11 @@ describe("ffmpeg", () => {
       expect(args).toContain("96");
       expect(args).toContain("-ssrc");
       expect(args).toContain("123456");
-      expect(args).toContain("-an");
+      // The RTP output maps video only; audio comes from the second input and
+      // exists only in the viewer HLS output.
+      const rtp = args.findIndex((a) => a.includes("127.0.0.1:40001"));
+      expect(args.slice(0, rtp)).toContain("0:v:0");
+      expect(args.slice(0, rtp)).not.toContain("1:a:0");
     });
 
     it("[REQ-002] should never force CFR on a copied bitstream", () => {
@@ -739,13 +749,16 @@ describe("viewer HLS output", () => {
 
     // second input for the player copy
     expect(args.filter((a) => a === "https://example.invalid/audio.m4a")).toHaveLength(1);
-    // explicit audio mapping only for the HLS output
-    expect(args).toContain("-map");
-    expect(args[args.indexOf("-map") + 1]).toBe("0:v:0");
-    expect(args[args.indexOf("-map", args.indexOf("-map") + 1) + 1]).toBe("1:a:0");
-    expect(args).toContain("aac");
+    // explicit audio mapping only for the HLS output (everything after the RTP URL)
+    const rtp = args.findIndex((a) => a.includes("127.0.0.1:40000"));
+    const hls = args.slice(rtp + 1);
+    expect(hls).toContain("-map");
+    expect(hls[hls.indexOf("-map") + 1]).toBe("0:v:0");
+    expect(hls[hls.indexOf("-map", hls.indexOf("-map") + 1) + 1]).toBe("1:a:0");
+    expect(hls).toContain("aac");
     // the room's RTP output stays video-only
-    expect(args).toContain("-an");
+    expect(args.slice(0, rtp)).toContain("0:v:0");
+    expect(args.slice(0, rtp)).not.toContain("1:a:0");
   });
 
   it("stays video-only without an audio source", () => {
@@ -754,11 +767,17 @@ describe("viewer HLS output", () => {
     expect(args).toContain("-f");
   });
 
-  it("copy mode serves the player too", () => {
+  it("copy mode serves the player too, without re-encoding", () => {
     const args = buildVideoCopyArgs({ ...base, hlsOutputDir: "/data/vid-hls/13" });
-    const hlsAt = args.indexOf("hls");
+    const hlsAt = args.findIndex((a) => a === "hls");
     expect(hlsAt).toBeGreaterThan(-1);
     expect(args).toContain("-hls_time");
     expect(args[args.indexOf("-hls_time") + 1]).toBe("1");
+    // Everything after the RTP URL belongs to the HLS output. It must copy the
+    // bitstream: output options do not carry over from the first output.
+    const rtp = args.findIndex((a) => a.includes("127.0.0.1:40000"));
+    expect(args.slice(rtp)).toContain("-c:v");
+    expect(args[args.lastIndexOf("-c:v") + 1]).toBe("copy");
+    expect(args.slice(rtp)).not.toContain("libx264");
   });
 });

@@ -4,6 +4,41 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-09
+
+### Fixed
+
+- The viewer player had no audio at all. Stream options in one ffmpeg call are
+  per output, so the `-an` of the RTP output also muted the HLS output, and
+  without an explicit `-map` ffmpeg's per-output default selection fed the
+  audio into the RTP muxer instead ("Only one stream supported in the RTP
+  muxer"). Both outputs now map explicitly: RTP `-map 0:v:0` (the room keeps
+  hearing the separate audio producer), HLS `-map 0:v:0 -map 1:a:0` with AAC
+  96k. Verified over the real stream route: the served segment carries
+  `Video: h264` **and** `Audio: aac (LC), 44100 Hz, mono, 81 kb/s`
+- Copy mode served the viewer player without its own video codec options, so
+  the HLS output silently re-encoded with ffmpeg's default encoder while the
+  RTP output copied. The HLS output now repeats `-c:v copy` in copy mode and
+  the full libx264 settings in transcode mode
+
+### Added
+
+- `lowLatency` setting (boolean, default `false`): in transcode mode it forces
+  a 1 s keyframe grid (`-g 25 -keyint_min 25`) so HLS segments really are 1 s
+  (`#EXT-X-TARGETDURATION:1`, measured). In copy mode it changes nothing: HLS
+  segments can only end on a source keyframe, so a YouTube source with an ~8 s
+  GOP yields 8 s segments no matter what (`-hls_time 1` is unenforceable there
+  without re-encoding). Documented in the README with measured numbers
+- The viewer HLS output is covered by unit tests: per-output stream mapping in
+  both pipelines, no audio map without an audio source, and `lowLatency` being
+  a no-op in copy mode
+
+### Hardened
+
+- `getSettingValue` failures can no longer empty the UI: the `showPlayerStats`
+  read is wrapped, so a throwing settings accessor costs one stat line instead
+  of rejecting the whole `vid:state` snapshot
+
 ## [0.3.3] - 2026-12-09
 
 ### Fixed

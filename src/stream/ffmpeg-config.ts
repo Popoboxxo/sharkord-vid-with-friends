@@ -61,21 +61,65 @@ export const buildYtDlpDownloadCmd = (options: YtDlpDownloadOptions & { outputPa
  * Low latency on purpose: one-second segments, a four-segment window, finished
  * segments deleted immediately, and `omit_endlist` so players keep treating the
  * playlist as live. When an audio source is given, the copy carries its own
- * audio track — the video process runs with `-an`, so the player would be silent
- * otherwise (the room hears the separate audio producer).
+ * audio track: the RTP output stays video-only (the room hears the separate
+ * audio producer), so the viewer player would be silent otherwise.
+ *
+ * Every output needs its own `-map`. Without one ffmpeg falls back to its
+ * default stream selection *per output*, which picked the audio for the RTP
+ * muxer as soon as a second audio input existed ("Only one stream supported in
+ * the RTP muxer") and then silently left both tracks out of the segments. The
+ * RTP output therefore maps `0:v:0` explicitly, and `-an` is not needed at all.
+ *
+ * Everything after an output URL only applies to that file, so this output
+ * needs its own video codec options: in copy mode `-c:v copy` from the RTP
+ * output does not carry over and the HLS output would silently re-encode with
+ * the default encoder.
  */
-const buildHlsOutput = (dir: string | undefined, audioSource: string | undefined): string[] =>
-  dir
-    ? [
-        ...(audioSource ? ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "96k"] : []),
-        "-f", "hls",
-        "-hls_time", "1",
-        "-hls_list_size", "4",
-        "-hls_flags", "delete_segments+independent_segments+omit_endlist",
-        "-hls_segment_filename", `${dir}/seg-%d.ts`,
-        `${dir}/index.m3u8`,
-      ]
-    : [];
+export type HlsOutputOptions = {
+  dir: string | undefined;
+  audioSource: string | undefined;
+  /** `copy` passes the source bitstream through, `transcode` re-encodes it. */
+  videoCodec: "copy" | "encode";
+  /** Transcode only: force a 1 s keyframe grid. Copy mode cannot cut finer than the source GOP. */
+  lowLatency?: boolean;
+};
+
+const buildHlsOutput = ({ dir, audioSource, videoCodec, lowLatency = false }: HlsOutputOptions): string[] => {
+  if (!dir) return [];
+
+  const videoArgs = videoCodec === "copy"
+    ? ["-c:v", "copy"]
+    // Same encoder settings as the RTP output, repeated because options do not
+    // carry over to a second output.
+    : [
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-tune", "zerolatency",
+        "-profile:v", "baseline",
+        "-pix_fmt", "yuv420p",
+      ];
+
+  // lowLatency forces a keyframe every second, so -hls_time 1 is actually
+  // honoured. Without it the encoder's own GOP wins (x264: 250 frames, ~10 s at
+  // 25 fps). In copy mode segments can only end on a source keyframe anyway, so
+  // the setting does nothing there.
+  const keyframeArgs = lowLatency && videoCodec === "encode" ? ["-g", "25", "-keyint_min", "25"] : [];
+
+  return [
+    ...(audioSource ? ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "96k"] : ["-map", "0:v:0"]),
+    ...videoArgs,
+    ...keyframeArgs,
+    "-f", "hls",
+    "-hls_time", "1",
+    "-hls_list_size", "4",
+    "-hls_flags", "delete_segments+independent_segments+omit_endlist",
+    "-hls_segment_filename", `${dir}/seg-%d.ts`,
+    `${dir}/index.m3u8`,
+  ];
+};
+
+/** The RTP output is video-only; its map keeps the audio out of the RTP muxer. */
+const videoOnlyMap = (): string[] => ["-map", "0:v:0"];
 
 /**
  * Build ffmpeg args for streaming video via RTP directly from a source URL. (REQ-002)
@@ -91,6 +135,7 @@ export const buildVideoStreamArgs = (
     startOffsetSeconds = 0,
     hlsOutputDir,
     hlsAudioSource,
+    lowLatency = false,
   } = options;
   const bitrateNorm = normalizeBitrate(bitrate);
 
@@ -114,7 +159,7 @@ export const buildVideoStreamArgs = (
     ];
   }
 
-  const hlsFlags = buildHlsOutput(hlsOutputDir, hlsAudioSource);
+  const hlsFlags = buildHlsOutput({ dir: hlsOutputDir, audioSource: hlsAudioSource, videoCodec: "encode", lowLatency });
 
   return [
     "-hide_banner",
@@ -126,7 +171,6 @@ export const buildVideoStreamArgs = (
     "-analyzeduration", "30000000",
     "-i", inputPath,
     ...(hlsOutputDir && hlsAudioSource ? ["-i", hlsAudioSource] : []),
-    "-an",
     ...avSyncFlags,
     "-c:v", "libx264",
     "-preset", "veryfast",
@@ -139,6 +183,7 @@ export const buildVideoStreamArgs = (
     "-g", "25",
     "-keyint_min", "25",
     "-x264-params", "nal-hrd=cbr:force-cfr=1",
+    ...videoOnlyMap(),
     "-payload_type", String(payloadType),
     "-ssrc", String(ssrc),
     "-f", "rtp",
@@ -166,6 +211,7 @@ export const buildVideoCopyArgs = (
     startOffsetSeconds = 0,
     hlsOutputDir,
     hlsAudioSource,
+    lowLatency = false,
   } = options;
 
   const realtimeFlags = realtimeReading ? ["-re"] : [];
@@ -187,16 +233,16 @@ export const buildVideoCopyArgs = (
     "-analyzeduration", "30000000",
     "-i", inputPath,
     ...(hlsOutputDir && hlsAudioSource ? ["-i", hlsAudioSource] : []),
-    "-an",
     ...avSyncFlags,
     "-c:v", "copy",
     // Annex-B is what RTP carries; the temp file may be MP4/TS.
     "-bsf:v", "h264_mp4toannexb",
+    ...videoOnlyMap(),
     "-payload_type", String(payloadType),
     "-ssrc", String(ssrc),
     "-f", "rtp",
     `rtp://${rtpHost}:${rtpPort}?pkt_size=1200`,
-    ...buildHlsOutput(hlsOutputDir, hlsAudioSource),
+    ...buildHlsOutput({ dir: hlsOutputDir, audioSource: hlsAudioSource, videoCodec: "copy", lowLatency }),
   ];
 };
 
