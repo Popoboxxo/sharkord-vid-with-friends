@@ -34,6 +34,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { IconButton, StatusDot, tokens } from "../ui/kit";
+import {
+  chooseStrategy,
+  describeHlsError,
+  hlsApi,
+  type HlsApi,
+  type HlsEventData,
+  type HlsInstance,
+} from "./hls-playback";
 
 /** How long the element may stay frameless before the UI says so. */
 export const NO_IMAGE_TIMEOUT_MS = 5000;
@@ -73,6 +81,8 @@ type StageInput = {
   onResume?: () => void;
   /** Called on every published change so a caller can show the same numbers. */
   onStats?: (stats: VideoStats) => void;
+  /** hls.js module; defaults to the vendored build, injectable for tests. */
+  hls?: HlsApi;
 };
 
 /** Frames the element decoded so far, 0 when the browser does not report it. */
@@ -112,7 +122,7 @@ export const statusText = (stats: VideoStats): string => {
     case "playing":
       return "Wiedergabe läuft";
     case "no-image":
-      return `Kein Bild — Stream läuft, aber es kommen keine Frames (Frames: ${stats.frames})`;
+      return `Kein Bild — Stream läuft, aber es kommen keine Frames (Frames: ${stats.frames})${stats.message ? ` · ${stats.message}` : ""}`;
     case "error":
       return stats.message ? `Fehler: ${stats.message}` : "Fehler beim Abspielen";
     case "connecting":
@@ -123,10 +133,59 @@ export const statusText = (stats: VideoStats): string => {
 };
 
 /**
+ * Attach `src` to the element: hls.js when MSE is available, native otherwise.
+ *
+ * Returns the teardown. hls.js owns the element while attached (it feeds it a
+ * MediaSource), so teardown is always `destroy()` first, then the element is
+ * emptied; a native source is just removed and reloaded.
+ */
+export const attachSource = (
+  el: HTMLVideoElement,
+  src: string,
+  hls: HlsApi | null,
+  onEvent: (event: string, data: HlsEventData) => void,
+): { strategy: ReturnType<typeof chooseStrategy>; teardown: () => void } => {
+  const strategy = chooseStrategy(hls, src);
+
+  if (strategy === "hls.js" && hls) {
+    const instance: HlsInstance = hls.create();
+    instance.on(hls.Events.ERROR, onEvent);
+    instance.on(hls.Events.MANIFEST_PARSED, onEvent);
+    instance.attachMedia(el);
+    instance.loadSource(src);
+    return {
+      strategy,
+      teardown: () => {
+        instance.destroy();
+        el.removeAttribute("src");
+        el.load();
+      },
+    };
+  }
+
+  if (strategy === "native") el.src = src;
+  return {
+    strategy,
+    teardown: () => {
+      el.removeAttribute("src");
+      el.load();
+    },
+  };
+};
+
+/**
  * The <video> surface. It is always in the DOM while a stream is active, so
  * the acceptance check (videoWidth > 0 / totalVideoFrames > 0) can read it.
  */
-export function VideoStage({ active, src, paused = false, isHost = false, onResume, onStats }: StageInput) {
+export function VideoStage({
+  active,
+  src,
+  paused = false,
+  isHost = false,
+  onResume,
+  onStats,
+  hls = hlsApi,
+}: StageInput) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const statsRef = useRef<VideoStats>({ status: "idle", frames: 0 });
   const [stats, setStats] = useState<VideoStats>({ status: "idle", frames: 0 });
@@ -139,6 +198,8 @@ export function VideoStage({ active, src, paused = false, isHost = false, onResu
   };
 
   // Attach the source and sample the element until it reports a picture.
+  // Keyed on [active, src]: a channel or URL change tears hls.js down and
+  // builds a fresh instance for the new playlist.
   useEffect(() => {
     const video = videoRef.current as unknown as VideoLike | null;
     if (!active || !src || !video) {
@@ -147,7 +208,33 @@ export function VideoStage({ active, src, paused = false, isHost = false, onResu
     }
 
     const el = videoRef.current!;
-    el.src = src;
+
+    const onHlsEvent = (event: string, data: HlsEventData) => {
+      if (event === hls.Events.ERROR) {
+        // Non-fatal errors are recoverable (a retried segment); only a fatal
+        // one stops playback, so only that one replaces the state.
+        if (!data.fatal) return;
+        publish({
+          status: "error",
+          frames: readFrameCount(video),
+          message: describeHlsError(data),
+        });
+        return;
+      }
+      if (event === hls.Events.MANIFEST_PARSED) {
+        publish({ status: "connecting", frames: readFrameCount(video) });
+      }
+    };
+
+    const { strategy, teardown } = attachSource(el, src, hls, onHlsEvent);
+    if (strategy === "none") {
+      publish({
+        status: "error",
+        frames: 0,
+        message: "Dieser Browser kann HLS weder nativ noch über hls.js abspielen",
+      });
+      return;
+    }
     publish({ status: "connecting", frames: 0 });
 
     const startedAt = Date.now();
@@ -156,10 +243,20 @@ export function VideoStage({ active, src, paused = false, isHost = false, onResu
     const sample = () => {
       const frames = readFrameCount(video);
       const next = evaluateStage(video, frames, Date.now() - startedAt);
-      // Only republish on a change: the sampler runs 4x a second.
+      // Only republish on a change: the sampler runs 4x a second. An error
+      // published by hls.js stays until the source changes.
+      if (statsRef.current.status === "error") return;
       if (next.status !== statsRef.current.status || frames !== lastFrames) {
         lastFrames = frames;
-        publish({ ...next });
+        // "no image" names the path that was tried, so it is a cause and
+        // not just silence after five seconds.
+        const message =
+          next.status === "no-image"
+            ? strategy === "hls.js"
+              ? "hls.js ist aktiv, aber der Decoder liefert keine Bilder"
+              : "native Wiedergabe, aber der Decoder liefert keine Bilder"
+            : undefined;
+        publish({ ...next, message });
       }
     };
 
@@ -167,8 +264,7 @@ export function VideoStage({ active, src, paused = false, isHost = false, onResu
     const timer = setInterval(sample, 250);
     return () => {
       clearInterval(timer);
-      el.removeAttribute("src");
-      el.load();
+      teardown();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, src]);
@@ -259,6 +355,11 @@ export function VideoStage({ active, src, paused = false, isHost = false, onResu
           {stats.status === "no-image" && (
             <span style={{ fontSize: tokens.fontSm, color: tokens.textFaint }}>
               Der Stream ist verbunden, der Decoder liefert aber keine Bilder.
+            </span>
+          )}
+          {stats.status === "no-image" && stats.message && (
+            <span data-testid="video-cause" style={{ fontSize: tokens.fontSm, color: tokens.textFaint }}>
+              {stats.message}
             </span>
           )}
         </div>

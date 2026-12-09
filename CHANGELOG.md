@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-09
+
+### Fixed
+
+- The viewer stage now actually plays the HLS stream in Chromium, Chrome, Edge
+  and Firefox: those browsers have no native HLS demuxer (`canPlayType` says
+  "maybe", but a `<video>` fed a playlist stays at `videoWidth` 0), so the stage
+  uses hls.js over Media Source Extensions when `Hls.isSupported()` and keeps
+  `video.src` for Safari/iOS. hls.js 1.7.5 (light build, Apache-2.0) is vendored
+  under `src/client/assets/` and inlined into the client bundle by the Bun
+  build — no CDN, no runtime fetch
+- hls.js `ERROR` (fatal) events now feed the stage state, so a failed playlist or
+  segment shows its cause in plain words instead of only a silent "kein Bild";
+  the no-image state also names which playback path was tried
+- The hls.js instance is destroyed on unmount and rebuilt when the channel or
+  playlist URL changes
+
 ### Changed
 
 - Logging now uses the Sharkord SDK-2 logger namespace (`ctx.logger.log`,
