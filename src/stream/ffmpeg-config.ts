@@ -91,12 +91,15 @@ export const buildVideoStreamArgs = (options: VideoStreamOptions & { hlsOutputDi
 
   // Optional HLS copy of the same video for the plugin's own viewer. Kept as a
   // separate output so the RTP path (what the voice channel hears) is unchanged.
+  // Tuned for low latency: one-second segments, a four-segment window, finished
+  // segments deleted immediately. `omit_endlist` keeps the playlist a live
+  // playlist so players re-fetch it instead of treating the stream as finished.
   const hlsFlags = hlsOutputDir
     ? [
         "-f", "hls",
-        "-hls_time", "2",
-        "-hls_list_size", "6",
-        "-hls_flags", "delete_segments+independent_segments",
+        "-hls_time", "1",
+        "-hls_list_size", "4",
+        "-hls_flags", "delete_segments+independent_segments+omit_endlist",
         "-hls_segment_filename", `${hlsOutputDir}/seg-%d.ts`,
         `${hlsOutputDir}/index.m3u8`,
       ]
