@@ -12,8 +12,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { act } from "react";
 import {
   evaluateStage,
+  formatPosition,
   NO_IMAGE_TIMEOUT_MS,
   readFrameCount,
+  statsLine,
   statusText,
   VideoStage,
 } from "../../src/client/video-stage";
@@ -124,5 +126,59 @@ describe("VideoStage", () => {
       video.dispatchEvent(errorEvent);
     });
     expect(screen.getByTestId("video-status").textContent).toContain("Fehler");
+  });
+});
+
+describe("formatPosition", () => {
+  test("formats minutes and seconds", () => {
+    expect(formatPosition(0)).toBe("0:00");
+    expect(formatPosition(12)).toBe("0:12");
+    expect(formatPosition(75)).toBe("1:15");
+  });
+
+  test("adds hours only when needed", () => {
+    expect(formatPosition(3725)).toBe("1:02:05");
+  });
+
+  test("never shows a negative position", () => {
+    expect(formatPosition(-4)).toBe("0:00");
+  });
+});
+
+describe("statsLine", () => {
+  test("joins size, frame rate and position", () => {
+    expect(statsLine({ status: "playing", frames: 120, width: 1920, height: 1080, fps: 60, position: 12 })).toBe(
+      "1920x1080 · 60 fps · 0:12",
+    );
+  });
+
+  test("stays honest with unknown values", () => {
+    expect(statsLine({ status: "playing", frames: 0 })).toBe("0x0 · 0 fps · 0:00");
+  });
+});
+
+describe("stats badge", () => {
+  const withPicture = async () => {
+    const video = screen.getByTestId("video-element") as HTMLVideoElement;
+    Object.defineProperty(video, "videoWidth", { value: 1920, configurable: true });
+    Object.defineProperty(video, "videoHeight", { value: 1080, configurable: true });
+    // let the 250 ms sampler pick the values up
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    return video;
+  };
+
+  test("shows the numbers in the corner once there is a picture", async () => {
+    render(<VideoStage active src="/s" />);
+    await withPicture();
+    const badge = screen.getByTestId("video-stats");
+    expect(badge.textContent).toContain("1920x1080");
+  });
+
+  test("stays hidden when the admin switched it off", async () => {
+    render(<VideoStage active src="/s" showStats={false} />);
+    await withPicture();
+    expect(screen.queryByTestId("video-stats")).toBeNull();
   });
 });

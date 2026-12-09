@@ -35,6 +35,8 @@ type PlaybackState = {
   duration: number;
   /** Whether the server can restart the pipeline at a position. */
   canSeek: boolean;
+  /** Show the small stats line in the player corner (admin setting). */
+  showStats?: boolean;
 };
 
 type ControlOp = "pause" | "resume" | "skip" | "stop" | "volume" | "seek";
@@ -49,6 +51,7 @@ const EMPTY: PlaybackState = {
   position: 0,
   duration: 0,
   canSeek: false,
+  showStats: true,
 };
 
 /** Poll vid:state on an interval; refresh() lets controls update immediately. */
@@ -559,6 +562,7 @@ function QueueManager() {
           src={stageSrc}
           paused={s.isPaused}
           isHost={isHost}
+          showStats={s.showStats !== false}
           onResume={() => void control("resume", refresh)}
         />
         <PlayerControls state={s} isHost={isHost} refresh={refresh} />

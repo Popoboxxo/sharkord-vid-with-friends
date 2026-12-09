@@ -112,6 +112,14 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       defaultValue: false,
     },
     {
+      key: "showPlayerStats",
+      name: "Statuszeile im Player",
+      type: "boolean",
+      description:
+        "Shows a small line in the player corner with resolution, frame rate and position (for example \"1920x1080 · 60 fps · 0:12\"). Turn it off for an untouched picture.",
+      defaultValue: true,
+    },
+    {
       key: "videoPipelineMode",
       name: "Video-Pipeline",
       type: "enum",

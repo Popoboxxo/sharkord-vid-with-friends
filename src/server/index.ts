@@ -20,10 +20,17 @@ import type { IncomingMessage, ServerResponse } from "http";
 import type { PluginContext, TInvokerContext } from "@sharkord/plugin-sdk";
 
 import { onLoad as baseOnLoad, onUnload as baseOnUnload } from "../plugin-lifecycle";
+import { getSettingValue } from "../utils/settings";
 import { queueManager, streamManager, syncController } from "../utils/plugin-state";
 import { getHlsEntry, serveHlsFile, writeFallbackPlaylist } from "../stream/hls-serving";
 
 /** Snapshot consumed by the client UI (topbar badge + queue card/panel). */
+let pluginCtx: PluginContext | null = null;
+
+/** Whether the viewer wants the corner stats line (admin setting, default on). */
+const showStatsSetting = (): boolean =>
+  pluginCtx ? (getSettingValue<boolean>(pluginCtx, "showPlayerStats") ?? true) : true;
+
 function snapshot(channelId: number) {
   const state = queueManager.getState(channelId);
   const nowPlaying = state.current
@@ -43,6 +50,8 @@ function snapshot(channelId: number) {
     position: nowPlaying && Number.isFinite(position) && position > 0 ? Math.round(position * 10) / 10 : 0,
     duration: nowPlaying?.duration ?? 0,
     canSeek: syncController.canSeek(),
+    // Whether the viewer wants the small stats line in the player corner.
+    showStats: showStatsSetting(),
   };
 }
 
@@ -95,6 +104,8 @@ export const handleStreamRoute = async (req: IncomingMessage, res: ServerRespons
 
 export async function onLoad(ctx: PluginContext): Promise<void> {
   await baseOnLoad(ctx);
+  // Kept for the read-only snapshot: it has no ctx of its own.
+  pluginCtx = ctx;
 
   // Enable the client UI slots served from the client bundle.
   ctx.ui.enable();
@@ -122,6 +133,7 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
           position: 0,
           duration: 0,
           canSeek: false,
+          showStats: showStatsSetting(),
         };
       }
       return snapshot(ch);

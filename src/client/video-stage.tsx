@@ -54,11 +54,19 @@ export type VideoStats = {
   frames: number;
   /** Last error or diagnostic, in plain words. */
   message?: string;
+  /** Picture size in pixels, 0 while unknown. */
+  width?: number;
+  height?: number;
+  /** Measured frame rate, 0 while unknown. */
+  fps?: number;
+  /** Seconds into the stream, 0 while unknown. */
+  position?: number;
 };
 
 type VideoLike = {
   videoWidth: number;
   videoHeight: number;
+  currentTime: number;
   paused: boolean;
   play: () => Promise<void>;
   pause: () => void;
@@ -81,6 +89,8 @@ type StageInput = {
   onResume?: () => void;
   /** Called on every published change so a caller can show the same numbers. */
   onStats?: (stats: VideoStats) => void;
+  /** Show the small stats line; the admin can switch it off in the settings. */
+  showStats?: boolean;
   /** hls.js module; defaults to the vendored build, injectable for tests. */
   hls?: HlsApi;
 };
@@ -115,6 +125,25 @@ export const evaluateStage = (
   }
   return { status: "connecting", frames };
 };
+
+/** `0:12` / `12:34` / `1:02:03` for the position, so the line stays short. */
+export const formatPosition = (seconds: number): string => {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
+};
+
+/**
+ * The corner line: "1920x1080 · 60 fps · 0:12".
+ *
+ * Deliberately plain text and not a debug toggle (R9): it tells a viewer what
+ * they are watching, and it makes the player verifiable without devtools.
+ */
+export const statsLine = (stats: VideoStats): string =>
+  `${stats.width ?? 0}x${stats.height ?? 0} · ${stats.fps ?? 0} fps · ${formatPosition(stats.position ?? 0)}`;
 
 /** Plain-words text for each state, used by the overlay. */
 export const statusText = (stats: VideoStats): string => {
@@ -184,6 +213,7 @@ export function VideoStage({
   isHost = false,
   onResume,
   onStats,
+  showStats = true,
   hls = hlsApi,
 }: StageInput) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -239,10 +269,27 @@ export function VideoStage({
 
     const startedAt = Date.now();
     let lastFrames = -1;
+    // Frame rate is measured, not taken from metadata: only the delta over
+    // time says what the decoder really delivers.
+    let fpsWindowStart = 0;
+    let fpsWindowFrames = 0;
+    let measuredFps = 0;
 
     const sample = () => {
       const frames = readFrameCount(video);
-      const next = evaluateStage(video, frames, Date.now() - startedAt);
+      const now = Date.now();
+      const next = evaluateStage(video, frames, now - startedAt);
+      if (frames > 0) {
+        if (fpsWindowStart === 0) {
+          fpsWindowStart = now;
+          fpsWindowFrames = frames;
+        } else {
+          const seconds = (now - fpsWindowStart) / 1000;
+          if (seconds >= 1) {
+            measuredFps = Math.round((frames - fpsWindowFrames) / seconds);
+          }
+        }
+      }
       // Only republish on a change: the sampler runs 4x a second. An error
       // published by hls.js stays until the source changes.
       if (statsRef.current.status === "error") return;
@@ -256,7 +303,15 @@ export function VideoStage({
               ? "hls.js ist aktiv, aber der Decoder liefert keine Bilder"
               : "native Wiedergabe, aber der Decoder liefert keine Bilder"
             : undefined;
-        publish({ ...next, message });
+        const element = video as unknown as VideoLike;
+        publish({
+          ...next,
+          message,
+          width: element.videoWidth || 0,
+          height: element.videoHeight || 0,
+          position: Number.isFinite(element.currentTime) ? Math.round(element.currentTime * 10) / 10 : 0,
+          fps: measuredFps,
+        });
       }
     };
 
@@ -330,6 +385,28 @@ export function VideoStage({
         }}
         style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
       />
+
+      {/* Corner line: what is being watched, in numbers. The admin can turn it
+          off with the "Statuszeile im Player" setting; nothing else changes. */}
+      {showStats && stats.status === "playing" && (
+        <div
+          data-testid="video-stats"
+          style={{
+            position: "absolute",
+            right: "8px",
+            bottom: "8px",
+            padding: "2px 6px",
+            borderRadius: tokens.radiusCard,
+            backgroundColor: "rgba(0, 0, 0, 0.55)",
+            color: "#fff",
+            font: "11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace",
+            pointerEvents: "none",
+            opacity: 0.9,
+          }}
+        >
+          {statsLine(stats)}
+        </div>
+      )}
 
       {/* Overlay: only while there is no picture, so it never covers the video. */}
       {stats.status !== "playing" && (
