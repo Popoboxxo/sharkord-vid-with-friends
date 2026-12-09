@@ -121,7 +121,11 @@ describe("ffmpeg", () => {
       });
 
       expect(args).toContain("-fflags");
-      expect(args).toContain("+genpts");
+      expect(args).toContain("+genpts+discardcorrupt");
+      // The source file may still be growing: a damaged tail must be dropped,
+      // not treated as a fatal input error.
+      expect(args).toContain("-err_detect");
+      expect(args[args.indexOf("-err_detect") + 1]).toBe("ignore_err");
     });
 
     it("[REQ-002] should use H264 encoding with frequent keyframes", () => {
@@ -355,7 +359,7 @@ describe("ffmpeg", () => {
       });
 
       expect(args).toContain("-fflags");
-      expect(args).toContain("+genpts");
+      expect(args).toContain("+genpts+discardcorrupt");
     });
 
     it("[REQ-002] should include probesize for fragmented MP4 detection", () => {

@@ -166,7 +166,11 @@ export const buildVideoStreamArgs = (
     "-loglevel", "info",
     ...realtimeFlags,
     ...seekFlags,
-    "-fflags", "+genpts",
+    // The input is a temp file yt-dlp may still be appending to: tolerate a
+    // truncated tail instead of failing (in this static build: crashing) on an
+    // incomplete NAL unit.
+    "-fflags", "+genpts+discardcorrupt",
+    "-err_detect", "ignore_err",
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
     "-i", inputPath,
@@ -228,7 +232,11 @@ export const buildVideoCopyArgs = (
     "-loglevel", "info",
     ...realtimeFlags,
     ...seekFlags,
-    "-fflags", "+genpts",
+    // The input is a temp file yt-dlp may still be appending to: tolerate a
+    // truncated tail instead of failing (in this static build: crashing) on an
+    // incomplete NAL unit.
+    "-fflags", "+genpts+discardcorrupt",
+    "-err_detect", "ignore_err",
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
     "-i", inputPath,
@@ -288,7 +296,11 @@ export const buildAudioStreamArgs = (options: AudioStreamOptions): string[] => {
     "-loglevel", "info",
     ...realtimeFlags,
     ...seekFlags,
-    "-fflags", "+genpts",
+    // The input is a temp file yt-dlp may still be appending to: tolerate a
+    // truncated tail instead of failing (in this static build: crashing) on an
+    // incomplete NAL unit.
+    "-fflags", "+genpts+discardcorrupt",
+    "-err_detect", "ignore_err",
     "-probesize", "30000000",
     "-analyzeduration", "30000000",
     "-i", inputPath,
