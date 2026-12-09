@@ -188,6 +188,12 @@ export const startStream = async (
     phaseCallbackRef.fn = (phase) => {
       const title = phase === "BUFFERING" ? `⏸ Wird gepuffert… — ${item.title}` : item.title;
       try { streamHandle.update({ title }); } catch { /* */ }
+      // A pause issued while the video was still loading could not touch the
+      // producers; apply it now that they exist, so state and reality agree.
+      if (phase === "STREAMING" && syncController.isPaused(channelId)) {
+        streamManager.pauseChannelStream(channelId);
+        ctx.logger.log(`[stream:${channelId}] Started paused (the pause was requested while loading)`);
+      }
     };
 
     streamManager.setActive(channelId, {

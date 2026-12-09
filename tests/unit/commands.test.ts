@@ -301,6 +301,26 @@ describe("Commands", () => {
       expect(resumedChannelId).toBe(channelId);
     });
 
+    it("[REQ-009] should remember a pause that was requested while the video is still loading", async () => {
+      // Regression for issue #9: during resolving/downloading there are no
+      // producers yet, so the command used to throw "no active stream
+      // resources found" although the user did nothing wrong.
+      const loadingControl = {
+        ...streamControl,
+        isActive: (id: number) => id === channelId,
+        pauseChannelStream: () => false,
+      };
+
+      registerPauseCommand(ctx as never, syncController, loadingControl as never);
+      syncController.setPlaying(channelId, true);
+
+      const invoker = makeInvoker();
+      const result = await ctx.commands.execute("vid-pause", invoker, {});
+
+      expect(String(result)).toContain("as soon as the video starts");
+      expect(syncController.isPaused(channelId)).toBe(true);
+    });
+
     it("[REQ-013] should pause when stream is active even if sync state is false", async () => {
       const streamControlWithActive = {
         ...streamControl,
@@ -322,6 +342,25 @@ describe("Commands", () => {
   // --- REQ-034: /resume command ---
 
   describe("/resume", () => {
+    it("[REQ-009] should clear a remembered pause when there is nothing to resume yet", async () => {
+      // Symmetric to the pause-while-loading case: the flag must not stick.
+      const loadingControl = {
+        ...streamControl,
+        isActive: (id: number) => id === channelId,
+        resumeChannelStream: () => false,
+      };
+
+      registerResumeCommand(ctx as never, syncController, loadingControl as never);
+      syncController.setPlaying(channelId, true);
+      syncController.setPaused(channelId, true);
+
+      const invoker = makeInvoker();
+      const result = await ctx.commands.execute("vid-resume", invoker, {});
+
+      expect(String(result)).toContain("when the video is ready");
+      expect(syncController.isPaused(channelId)).toBe(false);
+    });
+
     it("[REQ-034] should register the resume command", () => {
       registerResumeCommand(ctx as never, syncController, streamControl);
       expect(ctx.commands.registered.has("vid-resume")).toBe(true);

@@ -48,7 +48,10 @@ export const registerResumeCommand = (
 
       const resumed = streamControl?.resumeChannelStream(channelId) ?? true;
       if (!resumed) {
-        throw new Error("Could not resume stream: no active stream resources found.");
+        // The pause was only remembered while the video was loading, so there
+        // is nothing to resume yet. Clearing the flag is the whole job.
+        syncController.setPaused(channelId, false);
+        return "Playback will start normally when the video is ready.";
       }
 
       syncController.setPaused(channelId, false);

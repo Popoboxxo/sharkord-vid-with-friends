@@ -55,7 +55,11 @@ export const registerPauseCommand = (
 
       const paused = streamControl?.pauseChannelStream(channelId) ?? true;
       if (!paused) {
-        throw new Error("Could not pause stream: no active stream resources found.");
+        // The pipeline is still resolving or downloading, so there are no
+        // producers to pause yet. Remember the intent instead of failing the
+        // command: streaming.ts pauses the pipeline as soon as it goes live.
+        syncController.setPaused(channelId, true);
+        return "Playback will be paused as soon as the video starts.";
       }
 
       syncController.setPaused(channelId, true);
