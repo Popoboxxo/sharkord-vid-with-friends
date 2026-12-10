@@ -1,7 +1,7 @@
 /**
  * Voting for the next video: `/vid-vote <url1> <url2> <url3>` opens a poll,
  * `/vid-vote <nummer>` casts a vote, and when the poll closes the winner is
- * played.
+ * played through the same path as an explicit play.
  *
  * Tie-break is deterministic and pinned by a test: the option named first wins,
  * so a poll always ends and never hangs on a draw.
@@ -74,8 +74,13 @@ export class VoteManager {
   }
 
   /**
-   * Tally and pick the winner. Ties go to the option named first (lowest
-   * index), so the result is stable and a poll always ends.
+   * Tally and pick the winner.
+   *
+   * TIE RULE: when two or more options share the highest count, the option
+   * that appears first in ballot order wins (lowest index, i.e. the one named
+   * first in the command). The rule is "earliest in ballot order", not "the
+   * entry that reached the count first" - votes are a Map and carry no order,
+   * so ballot order is the only deterministic, explainable tie-break.
    */
   result(channelId: number): VoteResult | null {
     const ballot = this.ballots.get(channelId);
@@ -152,3 +157,11 @@ export const formatVoteResult = (result: VoteResult): string => {
     : `Gewinner: ${result.winner.url}`;
   return `${head} (${votes} Stimme${votes === 1 ? "" : "n"})`;
 };
+
+/** Whether nobody voted at all (all options at 0). */
+export const hasNoVotes = (result: VoteResult): boolean =>
+  result.tally.every((row) => row.votes === 0);
+
+/** The honest line when a poll ends without a single vote: nothing starts. */
+export const formatNoVotes = (): string =>
+  "Die Abstimmung ist beendet, aber niemand hat abgestimmt — es wird nichts gestartet.";

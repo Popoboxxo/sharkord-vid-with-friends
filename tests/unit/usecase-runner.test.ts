@@ -172,7 +172,7 @@ describe("Co-watching runner", () => {
     expect(announced.some((line) => line.includes("zuerst genannte Option gewinnt"))).toBe(true);
   });
 
-  it("a vote does not interrupt a running video, it only queues", async () => {
+  it("a vote does not interrupt a running video, it only queues the winner", async () => {
     queueManager.add(CHANNEL, {
       id: "running",
       query: "https://youtu.be/running",
@@ -188,10 +188,15 @@ describe("Co-watching runner", () => {
     syncController.setPlaying(CHANNEL, true);
 
     const ballot = cowatch.votes.open(CHANNEL, ["https://youtu.be/first", "https://youtu.be/second"], 60);
+    cowatch.votes.vote(CHANNEL, 1, 2);
     now = ballot.closesAt + 1;
     await cowatch.tick();
 
+    // Nothing restarted; the running item stays, the winner is queued behind it.
     expect(started).toEqual([]);
-    expect(queueManager.getState(CHANNEL).size).toBe(2);
+    expect(queueManager.getCurrent(CHANNEL)?.query).toBe("https://youtu.be/running");
+    expect(queueManager.getState(CHANNEL).upcoming.map((item) => item.query)).toEqual([
+      "https://youtu.be/second",
+    ]);
   });
 });

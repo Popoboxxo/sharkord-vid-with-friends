@@ -1,6 +1,7 @@
 /**
- * /vid-vote <url1> <url2> … opens a poll, /vid-vote <nummer> casts a vote.
- * The poll closes after the configured time and the winner is played.
+ * /vid-vote <url1> <url2> … opens a poll, /vid-vote <nummer> casts a vote,
+ * /vid-vote cancel closes it without starting anything. The poll closes after
+ * the configured time and the winner is played.
  */
 
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
@@ -31,11 +32,11 @@ export const registerVoteCommand = (ctx: PluginContextLike, deps: VoteCommandDep
   ctx.commands.register<VoteCommandArgs>({
     name: "vid-vote",
     description:
-      "Über das nächste Video abstimmen: /vid-vote <url1> <url2> … startet, /vid-vote <nummer> stimmt ab. Der Gewinner startet automatisch.",
+      "Über das nächste Video abstimmen: /vid-vote <url1> <url2> … startet, /vid-vote <nummer> stimmt ab, /vid-vote cancel bricht ab. Der Gewinner startet automatisch.",
     args: [
       {
         name: "input",
-        description: "URLs für eine neue Abstimmung, oder die Nummer der Option",
+        description: "URLs für eine neue Abstimmung, die Nummer der Option, oder 'cancel'",
         type: "string",
         required: false,
       },
@@ -53,6 +54,13 @@ export const registerVoteCommand = (ctx: PluginContextLike, deps: VoteCommandDep
 
       if (tokens.length === 0) {
         return ballot ? formatBallot(ballot) : "Keine Abstimmung. Starte eine mit /vid-vote <url1> <url2> …";
+      }
+
+      // Cancel: close the ballot early. The runner only plays closeDue()
+      // results, so a cancelled ballot starts nothing.
+      if (tokens.length === 1 && tokens[0]!.toLowerCase() === "cancel") {
+        const cancelled = deps.voteManager.cancel(channelId);
+        return cancelled ? "Abstimmung abgebrochen." : "Keine Abstimmung zum Abbrechen.";
       }
 
       // One token, all digits: that is a vote on the running poll.

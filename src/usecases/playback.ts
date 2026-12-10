@@ -101,4 +101,38 @@ export const startIfIdle = async (
   }
 };
 
+/** What the shared play path did, for the caller's message. */
+export type PlayRequestResult = {
+  /** The queue entry that was resolved and queued, null when resolution failed. */
+  item: QueueItem | null;
+  /** Whether this request started the stream (false when one was already running). */
+  started: boolean;
+  /** Position in seconds the video starts at (resume memory), 0 for the beginning. */
+  startAt: number;
+};
+
+/**
+ * The one path every "play this video" request takes (command, schedule, vote
+ * winner): resolve, queue, then start when idle. The position the sync
+ * controller resumes at is read back from the queue head, so the message and
+ * the actual start can never disagree.
+ */
+export const requestPlay = async (
+  deps: PlaybackDeps,
+  channelId: number,
+  userId: number,
+  query: string
+): Promise<PlayRequestResult> => {
+  const wasPlaying = deps.syncController.isPlaying(channelId);
+  const item = await enqueueVideo(deps, channelId, userId, query);
+  if (!item) return { item: null, started: false, startAt: 0 };
+
+  const started = await startIfIdle(deps, channelId, userId);
+  const head = deps.queueManager.getCurrent(channelId);
+  const startAt =
+    started && head?.id === item.id ? Math.floor(deps.syncController.getPosition(channelId)) : 0;
+
+  return { item, started: started && !wasPlaying, startAt };
+};
+
 export const defaultResolve: ResolveFn = (sourceUrl, loggers) => resolveVideo(sourceUrl, loggers);

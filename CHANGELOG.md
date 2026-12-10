@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-10
+
+### Added
+
+- **Position memory across evenings:** the position of a video is saved on pause, on stop and when it ends, keyed by the stable video id (`vid:resume:<videoKey>` in `ctx.storage`) and resumes automatically the next time the video starts (`/vid-watch`, queue, vote winner). `/vid-watch <query> --from-start` (or `restart`) starts from the beginning. Positions older than 30 days are pruned on every write, so the map stays bounded; malformed storage rows are ignored instead of crashing.
+- **Vote winner starts automatically:** when a `/vid-vote` ballot expires, the winner is started through the same shared play path as an explicit play and the channel gets the winner line with its vote count. A tie goes to the option named first in ballot order. A ballot without votes posts one honest message and starts nothing; `/vid-vote cancel` closes a ballot early (and starts nothing).
+
+### Fixed
+
+- **`/vid-volume` without an argument** reports the current level instead of returning a Zod error; `/vid-volume 75%` is accepted too.
+
 ## [0.4.3] - 2026-12-10
 
 ### Dokumentiert (kein Code)

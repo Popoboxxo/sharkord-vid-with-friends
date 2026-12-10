@@ -55,7 +55,7 @@ export const registerPlayCommand = (
     args: [
       {
         name: "query",
-        description: "YouTube URL or search query",
+        description: "YouTube URL or search query (append --from-start to ignore a saved position)",
         type: "string",
         required: true,
       },
@@ -70,12 +70,21 @@ export const registerPlayCommand = (
         throw new Error("Please provide a YouTube URL or search query.");
       }
 
+      // `--from-start` (also `restart`) ignores the saved position of this video.
+      let query = args.query.trim();
+      let fromStart = false;
+      const flag = /\s--(?:(from-start)|(restart))\s*$/i.exec(query);
+      if (flag) {
+        fromStart = true;
+        query = query.slice(0, flag.index).trim();
+      }
+
       if (syncController.isPlaying(channelId)) {
         return "A video is already playing in this channel. Use /vid-stop to stop it first.";
       }
 
-      let sourceUrl = args.query.trim();
-      const queryDisplay = args.query.trim();
+      let sourceUrl = query;
+      const queryDisplay = query;
 
       // Convert plain search terms to yt-search format
       if (!isYouTubeUrl(sourceUrl) && !/^https?:\/\//.test(sourceUrl)) {
@@ -160,12 +169,13 @@ export const registerPlayCommand = (
         ? `🔄 Searching for "${queryDisplay}"...`
         : `🔄 Loading video...`;
 
-      // Weiter schauen: same video watched before -> offer the saved position.
-      const previous = resumeStore?.get(videoKeyFor(args.query));
+      // Weiter schauen: the same video watched before resumes at its saved
+      // position (the sync controller applies it when the stream starts).
+      const previous = fromStart ? null : resumeStore?.get(videoKeyFor(query));
       if (previous && previous.position > 0) {
-        return `${loading}\nWeiter bei ${formatDurationClock(previous.position)}? /vid-resume`;
+        return `${loading}\nResuming at ${formatDurationClock(previous.position)}`;
       }
-      return loading;
+      return fromStart ? `${loading}\nStarting from the beginning.` : loading;
     },
   });
 };

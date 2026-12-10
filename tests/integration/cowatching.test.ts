@@ -133,19 +133,31 @@ describe("Co-watching integration (real onLoad, mock host)", () => {
     expect(reply).toContain("Übersprungen von Zuschauer");
   });
 
-  it("remembers the position per video and offers it again on /vid-watch", async () => {
+  it("remembers the position per video and resumes it on /vid-watch", async () => {
     await coWatching!.resume.save("yt:abc", "Film", 754, 3600);
 
     const reply = String(
       await ctx.commands.execute("vid-watch", invoker(), { query: "https://www.youtube.com/watch?v=abc" })
     );
-    expect(reply).toContain("Weiter bei 12:34? /vid-resume");
+    expect(reply).toContain("Resuming at 12:34");
 
     // A new video has no position and starts at 0 (no prompt).
     const fresh = String(
       await ctx.commands.execute("vid-watch", invoker(), { query: "https://www.youtube.com/watch?v=zzz" })
     );
-    expect(fresh).not.toContain("Weiter bei");
+    expect(fresh).not.toContain("Resuming at");
+  });
+
+  it("--from-start ignores the saved position", async () => {
+    await coWatching!.resume.save("yt:abc", "Film", 754, 3600);
+
+    const reply = String(
+      await ctx.commands.execute("vid-watch", invoker(), {
+        query: "https://www.youtube.com/watch?v=abc --from-start",
+      })
+    );
+    expect(reply).not.toContain("Resuming at");
+    expect(reply).toContain("Starting from the beginning");
   });
 
   it("talk pause pauses now and arms a self-ending resume", async () => {

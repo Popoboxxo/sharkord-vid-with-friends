@@ -407,6 +407,17 @@ describe("Commands", () => {
       expect(syncController.getVolume(channelId)).toBe(75);
     });
 
+    it("[REQ-012] should report the current level when no level is given", async () => {
+      registerVolumeCommand(ctx as never, syncController);
+      const invoker = makeInvoker();
+
+      await ctx.commands.execute("vid-volume", invoker, { level: 42 });
+      const answer = await ctx.commands.execute("vid-volume", invoker, {});
+
+      expect(String(answer)).toContain("42%");
+      expect(syncController.getVolume(channelId)).toBe(42);
+    });
+
     it("[REQ-012] should reject invalid volume levels", async () => {
       registerVolumeCommand(ctx as never, syncController);
       const invoker = makeInvoker();

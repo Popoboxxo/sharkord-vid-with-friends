@@ -13,8 +13,8 @@ import { MarkerStore } from "./markers";
 import { ResumeStore } from "./resume-store";
 import { ScheduleManager, type ScheduledSession } from "./schedule-manager";
 import { TalkTimer } from "./talk-timer";
-import { VoteManager, formatVoteResult } from "./vote-manager";
-import { enqueueVideo, startIfIdle, type PlaybackDeps } from "./playback";
+import { VoteManager, formatNoVotes, formatVoteResult, hasNoVotes } from "./vote-manager";
+import { enqueueVideo, requestPlay, startIfIdle, type PlaybackDeps, type PlayRequestResult } from "./playback";
 import type { KeyValueStorage } from "./storage";
 
 export type CoWatchingOptions = {
@@ -72,14 +72,33 @@ export class CoWatching {
       await this.schedule.checkDue((session) => this.startScheduled(session));
 
       for (const closed of this.votes.closeDue()) {
-        const { channelId, result } = closed;
-        await this.announce?.(channelId, formatVoteResult(result));
-        const item = await enqueueVideo(this.playback, channelId, result.winner.index, result.winner.url);
-        if (item) await startIfIdle(this.playback, channelId, item.addedBy);
+        await this.finishVote(closed.channelId, closed.result);
       }
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * A ballot is over: name the winner and start it through the same path as an
+   * explicit play (requestPlay). A ballot without a single vote starts nothing
+   * and says so. closeDue() already removed the ballot, so a cancelled poll
+   * never reaches this.
+   */
+  private async finishVote(channelId: number, result: Parameters<typeof formatVoteResult>[0]): Promise<void> {
+    if (hasNoVotes(result)) {
+      await this.announce?.(channelId, formatNoVotes());
+      return;
+    }
+
+    // formatVoteResult names the winner and its vote count ("Gewinner: … (2 Stimmen)").
+    await this.announce?.(channelId, formatVoteResult(result));
+    await this.play(channelId, result.winner.index, result.winner.url);
+  }
+
+  /** The shared play path; returns what it did for the caller's message. */
+  private play(channelId: number, userId: number, query: string): Promise<PlayRequestResult> {
+    return requestPlay(this.playback, channelId, userId, query);
   }
 
   /** Start the runner interval; returns the stop function. */

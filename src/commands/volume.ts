@@ -21,15 +21,15 @@ export const registerVolumeCommand = (
   ctx: PluginContextLike,
   syncController: SyncController
 ): void => {
-  ctx.commands.register<{ level: number }>({
+  ctx.commands.register<{ level?: number | string }>({
     name: "vid-volume",
-    description: "Set the playback volume (0-100)",
+    description: "Set the playback volume (0-100), or show it when no level is given",
     args: [
       {
         name: "level",
-        description: "Volume level from 0 to 100",
+        description: "Volume level from 0 to 100 (omit to show the current level)",
         type: "number",
-        required: true,
+        required: false,
       },
     ],
     executes: async (invoker, args) => {
@@ -38,13 +38,23 @@ export const registerVolumeCommand = (
         throw new Error("You must be in a voice channel to set volume.");
       }
 
-      if (args.level < 0 || args.level > 100) {
+      // Ohne Argument zeigt der Befehl den aktuellen Pegel, statt den Host
+      // mit einer Zod-Meldung ("expected number, received nan") antworten zu
+      // lassen - der haeufigste Fall ist "wie laut steht es gerade?".
+      const raw = args?.level;
+      const parsed = typeof raw === "string" ? Number(raw.replace("%", "").trim()) : raw;
+      if (parsed === undefined || parsed === null || Number.isNaN(parsed)) {
+        const current = syncController.getVolume(channelId);
+        return `Volume is ${current}%. Use /vid-volume <0-100> to change it.`;
+      }
+
+      if (parsed < 0 || parsed > 100) {
         throw new Error("Volume must be between 0 and 100.");
       }
 
-      syncController.setVolume(channelId, args.level);
-      return `Volume set to ${args.level}%. Applies to the next video.`;
+      const level = Math.round(parsed);
+      syncController.setVolume(channelId, level);
+      return `Volume set to ${level}%. Applies to the next video.`;
     },
   });
 };
-

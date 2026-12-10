@@ -48,7 +48,7 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `/vid-watch` | `<query>` (string) | Play a YouTube video (URL or search query). Rejected if another video is already active in the same channel. |
+| `/vid-watch` | `<query>` (string) | Play a YouTube video (URL or search query). Rejected if another video is already active in the same channel. Resumes at the last saved position; append `--from-start` (or `restart`) to start from the beginning. |
 | `/vid-queue` | — | Display the current video queue with durations. |
 | `/vid-skip` | — | Skip the current video and play the next in queue. |
 | `/vid-remove` | `<position>` (number) | Remove a video from the queue by position (use `/vid-queue` to see positions). |
@@ -56,7 +56,7 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | `/vid-nowplaying` | — | Show the currently playing video. |
 | `/vid-pause` | — | Pause or resume the current video (toggles state). |
 | `/vid-resume` | — | Resume a paused video (only works when paused). |
-| `/vid-volume` | `<level>` (number) | Set the playback volume (0–100). Applies to the next video. |
+| `/vid-volume` | `<level>` (number, optional) | Set the playback volume (0–100, `75%` also works). Applies to the next video. Without a level it reports the current one. |
 | `/vid-history` | — | Show the last 10 played videos in the channel. |
 | `/vid-debug-cache` | — | List debug cache files (video/audio) for inspection. |
 | `/vid-bugreport` | `<description>` (string) | Create an anonymized GitHub issue with debug info and logs. |

@@ -59,6 +59,7 @@ import { videoKeyFor } from "./usecases/video-key";
 let settingsWatcher: ReturnType<typeof setInterval> | null = null;
 let stopCoWatchingRunner: (() => void) | null = null;
 let unsubscribeProgress: (() => void) | null = null;
+let unsubscribeCheckpoint: (() => void) | null = null;
 
 const numberSetting = (ctx: PluginContext, key: string, fallback: number): number => {
   const raw = Number(getSettingValue(ctx, key));
@@ -217,6 +218,10 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   if (stopCoWatchingRunner) stopCoWatchingRunner();
   stopCoWatchingRunner = cowatch.startRunner();
 
+  // Position memory: the sync controller asks the resume store where a video
+  // starts (play, skip, auto-advance, vote winner - one place for all of them).
+  sc.setStartOffsetResolver((_channelId, item) => cowatch.resume.resumeAt(videoKeyFor(item.query), item.duration));
+
   // Save the position of the running video for "Weiter schauen" as it plays.
   const savePosition = (channelId: number, position: number): void => {
     const current = qm.getCurrent(channelId);
@@ -235,6 +240,20 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     if (position - previous < 5) return;
     lastSaved.set(key, position);
     savePosition(channelId, position);
+  });
+
+  // Pause, stop and end of video discard the position - save it first.
+  unsubscribeCheckpoint?.();
+  unsubscribeCheckpoint = sc.onCheckpoint((channelId, position, reason) => {
+    const current = qm.getCurrent(channelId);
+    if (!current) return;
+    const key = videoKeyFor(current.query);
+    if (reason === "end") {
+      // The video finished: it starts over next time, so drop the entry.
+      void cowatch.resume.clear(key);
+      return;
+    }
+    void cowatch.resume.save(key, current.title, position, current.duration);
   });
 
   // Register commands. SDK 2: `ctx.commands.register({ name, executes })`.
@@ -315,6 +334,8 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
   if (stopCoWatchingRunner) { stopCoWatchingRunner(); stopCoWatchingRunner = null; }
   unsubscribeProgress?.();
   unsubscribeProgress = null;
+  unsubscribeCheckpoint?.();
+  unsubscribeCheckpoint = null;
   coWatching?.dispose();
 
   streamManager.cleanupAll();
