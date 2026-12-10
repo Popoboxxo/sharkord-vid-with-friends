@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, mock as bunMock, test } from "bun:test";
 import { render, screen, act, fireEvent } from "@testing-library/react";
-import { components } from "../../src/client/index";
+import { components, __resetPlaybackStore } from "../../src/client/index";
 import { installMockStore, type MockStore } from "./mock-store";
 
 const [NowPlayingBadge] = components.topbar_right;
@@ -30,6 +30,8 @@ const PLAYING = {
 
 let mock: MockStore;
 beforeEach(() => {
+  // The playback snapshot is shared across slots now; start every test clean.
+  __resetPlaybackStore();
   // ownUserId 1 = the host in PLAYING, so the control tests exercise the host view.
   mock = installMockStore({ selectedChannelId: 5, ownUserId: 1 });
 });

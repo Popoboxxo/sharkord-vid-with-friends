@@ -54,9 +54,55 @@ const EMPTY: PlaybackState = {
   showStats: true,
 };
 
-/** Poll vid:state on an interval; refresh() lets controls update immediately. */
+/**
+ * One poll for the whole plugin.
+ *
+ * Every slot used to run its own `vid:state` interval, so the topbar badge and
+ * the home card could disagree for a whole polling cycle: the badge already
+ * showed the film while the card still said "Idle". They now share one
+ * snapshot and one timer.
+ */
+type PlaybackListener = (state: PlaybackState) => void;
+const playbackListeners = new Set<PlaybackListener>();
+let sharedPlayback: PlaybackState = EMPTY;
+let sharedPollStarted = false;
+
+const normalizePlayback = (s: Partial<PlaybackState>): PlaybackState => {
+  const next = { ...EMPTY, ...s } as PlaybackState;
+  // duration lives on nowPlaying; normalize it so the scrubber has one source.
+  next.duration = s.duration || s.nowPlaying?.duration || 0;
+  return next;
+};
+
+const publishPlayback = (next: PlaybackState): void => {
+  sharedPlayback = next;
+  playbackListeners.forEach((listener) => listener(next));
+};
+
+/** Refresh the shared snapshot; controls call this to update immediately. */
+const refreshPlayback = (): void => {
+  void callAction<PlaybackState>("vid:state").then((s) => {
+    if (s) publishPlayback(normalizePlayback(s));
+  });
+};
+
+const startSharedPoll = (pollMs: number): void => {
+  if (sharedPollStarted) return;
+  sharedPollStarted = true;
+  refreshPlayback();
+  setInterval(refreshPlayback, pollMs);
+};
+
+/** Test hook: drop the shared snapshot so each test starts from a clean slate. */
+export function __resetPlaybackStore(): void {
+  sharedPlayback = EMPTY;
+  playbackListeners.clear();
+  sharedPollStarted = false;
+}
+
+/** Poll vid:state on a shared interval; refresh() lets controls update immediately. */
 function usePlayback(pollMs = 3000): [PlaybackState, () => void] {
-  const [state, setState] = useState<PlaybackState>(EMPTY);
+  const [state, setState] = useState<PlaybackState>(sharedPlayback);
 
   // Optimistic local position: between polls the scrubber would otherwise
   // stand still for up to pollMs while the video keeps playing.
@@ -64,24 +110,18 @@ function usePlayback(pollMs = 3000): [PlaybackState, () => void] {
   const lastPoll = useRef(Date.now());
   const lastPosition = useRef(0);
 
-  const refresh = () => {
-    void callAction<PlaybackState>("vid:state").then((s) => {
-      if (!s) return;
-      const next = { ...EMPTY, ...s };
-      // duration lives on nowPlaying; normalize it so the scrubber has one source.
-      next.duration = s.duration || s.nowPlaying?.duration || 0;
+  useEffect(() => {
+    startSharedPoll(pollMs);
+    const listener: PlaybackListener = (next) => {
       lastPosition.current = next.position;
       lastPoll.current = Date.now();
       setState(next);
-    });
-  };
-
-  useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, pollMs);
+    };
+    playbackListeners.add(listener);
+    if (sharedPlayback !== EMPTY) listener(sharedPlayback);
     const ticker = setInterval(() => setTick((t) => t + 1), 1000);
     return () => {
-      clearInterval(id);
+      playbackListeners.delete(listener);
       clearInterval(ticker);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,7 +134,7 @@ function usePlayback(pollMs = 3000): [PlaybackState, () => void] {
     if (state.duration > 0) position = Math.min(state.duration, position);
   }
 
-  return [{ ...state, position }, refresh];
+  return [{ ...state, position }, refreshPlayback];
 }
 
 async function control(op: ControlOp, after: () => void, value?: number) {
