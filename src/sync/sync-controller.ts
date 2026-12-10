@@ -58,6 +58,8 @@ export class SyncController {
   private seekHandler: SeekHandler | null = null;
   /** Pending end-of-stream events to swallow, per channel (a seek kills the old pipeline). */
   private readonly suppressedEnds = new Map<number, number>();
+  /** Optional observers of pipeline progress (resume positions, UI pushes). */
+  private readonly progressListeners: Array<(channelId: number, position: number) => void> = [];
 
   constructor(queueManager: QueueManager, startStream: StartStreamFn) {
     this.queueManager = queueManager;
@@ -118,6 +120,15 @@ export class SyncController {
     state.positionBase = state.position;
   }
 
+  /** Observe progress reports (absolute position, seconds). Returns the unsubscribe. */
+  onProgress(listener: (channelId: number, position: number) => void): () => void {
+    this.progressListeners.push(listener);
+    return () => {
+      const index = this.progressListeners.indexOf(listener);
+      if (index >= 0) this.progressListeners.splice(index, 1);
+    };
+  }
+
   /**
    * Progress reported by the ffmpeg pipeline, relative to the current input.
    * After a seek the input itself starts at the seek target, so the target is
@@ -127,6 +138,13 @@ export class SyncController {
     if (!Number.isFinite(streamedSeconds)) return;
     const state = this.getOrCreateState(channelId);
     state.position = Math.max(0, state.positionBase + streamedSeconds);
+    for (const listener of this.progressListeners) {
+      try {
+        listener(channelId, state.position);
+      } catch {
+        // An observer must never break the pipeline's progress path.
+      }
+    }
   }
 
   /** User who started playback (null when nothing runs). */

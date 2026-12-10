@@ -9,6 +9,8 @@
 
 // ---- Minimal type re-declarations to avoid importing @sharkord/plugin-sdk ----
 
+import { MemoryStorage } from "../../src/usecases/storage";
+
 export type TCommandArg = {
   name: string;
   description?: string;
@@ -279,6 +281,21 @@ export type MockPluginContext = {
     /** Every registered route (for assertions + invocation) */
     registered: Map<string, { method: string; path: string; handler: unknown; options?: unknown }>;
   };
+
+  /** SDK 2 server-wide key/value storage (survives restarts in the host). */
+  storage: MemoryStorage;
+
+  /** Channel messages the plugin posts (announcements). */
+  messages: {
+    send: (channelId: number, content: string) => Promise<{ messageId: number }>;
+    sent: Array<{ channelId: number; content: string }>;
+  };
+
+  /** User directory for display names. */
+  users: {
+    list: () => Promise<Array<{ id: number; name: string }>>;
+    directory: Array<{ id: number; name: string }>;
+  };
 };
 
 export const createMockPluginContext = (): MockPluginContext => {
@@ -301,6 +318,12 @@ export const createMockPluginContext = (): MockPluginContext => {
     { method: string; path: string; handler: unknown; options?: unknown }
   >();
 
+  const storage = new MemoryStorage();
+  const sentMessages: Array<{ channelId: number; content: string }> = [];
+  const userDirectory = [
+    { id: 1, name: "Admin" },
+    { id: 2, name: "Zuschauer" },
+  ];
   let streamIdCounter = 0;
 
   const ctx: MockPluginContext = {
@@ -436,6 +459,23 @@ export const createMockPluginContext = (): MockPluginContext => {
         this.register("POST", routePath, handler, options);
       },
       registered: registeredHttpRoutes,
+    },
+
+    storage,
+
+    messages: {
+      async send(channelId: number, content: string) {
+        sentMessages.push({ channelId, content });
+        return { messageId: sentMessages.length };
+      },
+      sent: sentMessages,
+    },
+
+    users: {
+      async list() {
+        return [...userDirectory];
+      },
+      directory: userDirectory,
     },
   };
 

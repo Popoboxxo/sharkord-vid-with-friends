@@ -6,6 +6,9 @@
  *
  * REQ-053: Bot sofort zum Channel joinen + LOADING-Anzeige
  *
+ * Weiter schauen: when the same video was watched before, the reply suggests
+ * continuing at the saved position instead of starting at 0.
+ *
  * Referenced by: REQ-001, REQ-004, REQ-053
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
@@ -13,6 +16,9 @@ import type { QueueManager } from "../queue/queue-manager";
 import type { SyncController } from "../sync/sync-controller";
 import { isYouTubeUrl, resolveVideo } from "../stream/yt-dlp";
 import { redactUrl } from "../utils/log-redact";
+import type { ResumeStore } from "../usecases/resume-store";
+import { videoKeyFor } from "../usecases/video-key";
+import { formatDurationClock } from "../utils/time-format";
 
 type PluginContextLike = {
   commands: {
@@ -30,10 +36,18 @@ type PluginContextLike = {
   };
 };
 
+export type PlayCommandDeps = {
+  queueManager: QueueManager;
+  syncController: SyncController;
+  /** Optional: offers "Weiter bei 12:34?" for a known video. */
+  resumeStore?: ResumeStore;
+};
+
 export const registerPlayCommand = (
   ctx: PluginContextLike,
   queueManager: QueueManager,
-  syncController: SyncController
+  syncController: SyncController,
+  resumeStore?: ResumeStore
 ): void => {
   ctx.commands.register<{ query: string }>({
     name: "vid-watch",
@@ -142,10 +156,16 @@ export const registerPlayCommand = (
       // REQ-053-B: LOADING-Indikator bis echtes Stream-Starten
       // Sofort nach Join: "🔄 Loading..." für sofortige visuelle Rückmeldung
       const isSearch = sourceUrl.startsWith("ytsearch:");
-      return isSearch
+      const loading = isSearch
         ? `🔄 Searching for "${queryDisplay}"...`
         : `🔄 Loading video...`;
+
+      // Weiter schauen: same video watched before -> offer the saved position.
+      const previous = resumeStore?.get(videoKeyFor(args.query));
+      if (previous && previous.position > 0) {
+        return `${loading}\nWeiter bei ${formatDurationClock(previous.position)}? /vid-resume`;
+      }
+      return loading;
     },
   });
 };
-

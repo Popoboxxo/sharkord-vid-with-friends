@@ -19,6 +19,10 @@ import { registerResumeCommand } from "./commands/resume";
 import { registerVolumeCommand } from "./commands/volume";
 import { registerDebugCacheCommand } from "./commands/debug_cache";
 import { registerBugReportCommand } from "./commands/bug-report";
+import { registerScheduleCommand } from "./commands/schedule";
+import { registerVoteCommand } from "./commands/vote";
+import { registerMarkerCommands } from "./commands/markers";
+import { registerTalkCommand } from "./commands/talk";
 
 import { DEFAULT_SETTINGS, PLUGIN_NAME } from "./utils/constants";
 import type { UnloadPluginContext } from "@sharkord/plugin-sdk";
@@ -38,14 +42,28 @@ import {
   setQueueManager,
   setStreamManager,
   setSyncController,
+  setCoWatching,
   queueManager,
   streamManager,
   syncController,
+  coWatching,
 } from "./utils/plugin-state";
 import { handleVoiceRuntimeClosed } from "./handlers/voice-runtime";
 import { startStream } from "./services/streaming";
+import { CoWatching } from "./usecases/co-watching";
+import { defaultResolve } from "./usecases/playback";
+import { resolvePluginStorage } from "./usecases/storage";
+import { DEFAULT_TALK_SECONDS } from "./usecases/talk-timer";
+import { videoKeyFor } from "./usecases/video-key";
 
 let settingsWatcher: ReturnType<typeof setInterval> | null = null;
+let stopCoWatchingRunner: (() => void) | null = null;
+let unsubscribeProgress: (() => void) | null = null;
+
+const numberSetting = (ctx: PluginContext, key: string, fallback: number): number => {
+  const raw = Number(getSettingValue(ctx, key));
+  return Number.isFinite(raw) ? raw : fallback;
+};
 
 export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ctx.logger.log(`[${PLUGIN_NAME}] Loading...`);
@@ -150,21 +168,111 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       description: 'Token used by /vid-bug-report to file an issue. A fine-grained token with the "Issues" write permission on the repository is enough. Leave empty to disable bug reporting from chat.',
       defaultValue: "",
     },
+    {
+      key: "voteDuration",
+      name: "Abstimmungsdauer (Sekunden)",
+      type: "number",
+      description: "How long a /vid-vote poll stays open before the winner starts automatically. 60 s is a good default; 10-600 is a sensible range.",
+      defaultValue: 60,
+    },
+    {
+      key: "talkPauseSeconds",
+      name: "Plauderpause (Sekunden)",
+      type: "number",
+      description: "Default length of /vid-talk: the video pauses for this long and then resumes by itself. 120 s is a good default for a short conversation.",
+      defaultValue: DEFAULT_TALK_SECONDS,
+    },
   ] as const);
 
   setSettingsAccessor({ get: (key) => registeredSettings.get(key as never) });
 
+  // ---- Co-watching: schedule, resume positions, votes, markers, talk pause ----
+  // Persistence goes through the host's plugin storage, so a scheduled film
+  // night survives a server restart. The runner fires due schedules and closes
+  // expired votes once a second.
+  const cowatch = new CoWatching(
+    resolvePluginStorage(ctx as { storage?: Parameters<typeof resolvePluginStorage>[0]["storage"] }),
+    {
+      queueManager: qm,
+      syncController: sc,
+      resolve: defaultResolve,
+      loggers: {
+        log: (...m) => ctx.logger.log(...m),
+        debug: (...m) => ctx.logger.debug(...m),
+        error: (...m) => ctx.logger.error(...m),
+      },
+    },
+    {
+      announce: (channelId, text) => {
+        const messages = (ctx as { messages?: { send: (channelId: number, content: string) => Promise<unknown> } }).messages;
+        if (!messages) return;
+        void messages
+          .send(channelId, text)
+          .catch((err: unknown) => ctx.logger.error(`[cowatch] Could not post to channel ${channelId}:`, err));
+      },
+    }
+  );
+  setCoWatching(cowatch);
+  await cowatch.restore();
+  if (stopCoWatchingRunner) stopCoWatchingRunner();
+  stopCoWatchingRunner = cowatch.startRunner();
+
+  // Save the position of the running video for "Weiter schauen" as it plays.
+  const savePosition = (channelId: number, position: number): void => {
+    const current = qm.getCurrent(channelId);
+    if (!current) return;
+    void cowatch.resume.save(videoKeyFor(current.query), current.title, position, current.duration);
+  };
+  const lastSaved = new Map<string, number>();
+  unsubscribeProgress?.();
+  unsubscribeProgress = sc.onProgress((channelId, position) => {
+    // Keyed by the queue entry: a new video (or a seek back) starts its own
+    // counter instead of inheriting the previous one's high-water mark.
+    const entryId = qm.getCurrent(channelId)?.id ?? "";
+    const key = `${channelId}:${entryId}`;
+    const previous = lastSaved.get(key) ?? 0;
+    // Every 5 s is enough for a resume prompt and keeps the storage writes low.
+    if (position - previous < 5) return;
+    lastSaved.set(key, position);
+    savePosition(channelId, position);
+  });
+
   // Register commands. SDK 2: `ctx.commands.register({ name, executes })`.
-  registerPlayCommand(ctx, qm, sc);
+  // Display names for the "Pausiert von X" lines, cached once at load and
+  // refreshed on a miss; the id is the fallback, never a broken line.
+  const userNames = new Map<number, string>();
+  const usersApi = (ctx as { users?: { list: () => Promise<Array<{ id: number; name: string }>> } }).users;
+  if (usersApi) {
+    try {
+      for (const user of await usersApi.list()) userNames.set(user.id, user.name);
+    } catch (err) {
+      ctx.logger.debug(`[cowatch] Could not load user names:`, err);
+    }
+  }
+  const userName = (userId: number): string => userNames.get(userId) ?? `User ${userId}`;
+
+  registerPlayCommand(ctx, qm, sc, cowatch.resume);
   registerQueueCommand(ctx, qm);
-  registerSkipCommand(ctx, sc, sm);
+  registerSkipCommand(ctx, sc, sm, cowatch.attribution, userName);
   registerRemoveCommand(ctx, qm);
   registerStopCommand(ctx, sc, sm);
   registerNowPlayingCommand(ctx, qm);
   registerHistoryCommand(ctx, qm);
-  registerPauseCommand(ctx, sc, sm);
-  registerResumeCommand(ctx, sc, sm);
+  registerPauseCommand(ctx, sc, sm, cowatch.attribution, userName);
+  registerResumeCommand(ctx, sc, sm, cowatch.attribution, userName, cowatch.resume, qm);
   registerVolumeCommand(ctx, sc);
+  registerScheduleCommand(ctx, cowatch.schedule);
+  registerVoteCommand(ctx, {
+    voteManager: cowatch.votes,
+    getDurationSeconds: () => numberSetting(ctx, "voteDuration", 60),
+  });
+  registerMarkerCommands(ctx, cowatch.markers, sc);
+  registerTalkCommand(ctx, {
+    syncController: sc,
+    streamControl: sm,
+    talkTimer: cowatch.talk,
+    getDefaultSeconds: () => numberSetting(ctx, "talkPauseSeconds", DEFAULT_TALK_SECONDS),
+  });
   // The command modules read settings through `settings.get`, which SDK 2 only
   // offers on the object returned by `settings.register` (already bound above).
   const settingsAwareCtx = {
@@ -204,6 +312,10 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
   setRuntimeSettingsOverrides({});
 
   if (settingsWatcher) { clearInterval(settingsWatcher); settingsWatcher = null; }
+  if (stopCoWatchingRunner) { stopCoWatchingRunner(); stopCoWatchingRunner = null; }
+  unsubscribeProgress?.();
+  unsubscribeProgress = null;
+  coWatching?.dispose();
 
   streamManager.cleanupAll();
   syncController.cleanupAll();

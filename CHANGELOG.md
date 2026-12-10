@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+### Added
+
+- **Filmabend-Vorbereitung** (`/vid-schedule <HH:MM> [url...]`): füllt die Queue vorab und startet die Wiedergabe zur Serverzeit automatisch. Funktioniert ohne laufenden Stream, übersteht einen Server-Neustart (Persistenz über `ctx.storage`) und wiederholt einen fehlgeschlagenen Start bis zu fünfmal im Minutentakt.
+- **Wer hat pausiert?** (`/vid-pause`, `/vid-resume`, `/vid-skip`): merkt sich den auslösenden Nutzer und postet „Pausiert von X" / „Fortgesetzt von X" / „Übersprungen von X" - ohne Wiederholung bei der gleichen Aktion.
+- **Weiterschauen**: merkt die Position pro Video (stabile Video-ID + Sekunde), schlägt beim erneuten `/vid-watch` „Weiter bei 12:34? /vid-resume" vor und startet ein neues Video bei 0.
+- **Abstimmung** (`/vid-vote <url...>`, `/vid-vote <nummer>`): legt eine Abstimmung an, schließt sie nach Ablauf (`voteDuration`, Default 60 s) und startet den Gewinner automatisch. Bei Gleichstand gewinnt die zuerst genannte Option.
+- **Marker** (`/vid-mark [name]`, `/vid-marks`, `/vid-jump <n>`): setzt einen Marker an der aktuellen Position, listet ihn und springt für alle Zuschauer über den bestehenden Seek-Pfad.
+- **Plauderpause** (`/vid-talk [sekunden]`): pausiert das Video für X Sekunden (Default 120, Einstellung `talkPauseSeconds`) und setzt danach automatisch fort.
+
+### Unchanged
+
+- Die Medienpipeline (ffmpeg-Argumente, HLS-Ausgang, Per-Output-Mapping, Codec-Deklaration) ist unverändert.
+
 ## [0.3.8] - 2026-12-09
 
 ### Fixed
