@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-10
+
+### Dokumentiert (kein Code)
+
+- **Host-Befund externes Video:** Im echten Client meldet der Video-Producer `score=[]`,
+  während Audio `[{ssrc:…, score:10}]` zeigt und die Video-RTP-Zähler
+  `bytes=736019, packets=801` bereits Bytes und Pakete belegen. Folge: im Kanal kein Bild,
+  nur die Plugin-eigene Seite (HLS-Player) zeigt Video. Der Befund mit Messwerten und
+  Host-Datei:Zeile-Verweisen steht in `docs/HOST-FINDING-external-video.md`. Dies ist ein
+  Host-Thema und wird nicht gepatcht.
+- **Kein „Player öffnen"-Knopf:** SDK 0.0.33 bietet Plugin-Code keine Action, um eine
+  Plugin-Seite zu öffnen (`TPluginActions` in `packages/shared/src/plugins/client-sdk.ts:53-91`);
+  der einzige Weg ist heute der Sidebar-Eintrag des Hosts. Deshalb wurde nichts gebaut, was
+  nicht funktioniert – Details im selben Dokument.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
