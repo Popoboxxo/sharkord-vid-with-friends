@@ -181,7 +181,9 @@ function HostBadge({ hostUserId }: { hostUserId: number | null }) {
   if (hostUserId == null) return null;
 
   const user = users.find((u) => (u.id ?? u.userId) === hostUserId);
-  const name = hostUserId === ownUserId ? "you" : (user?.username ?? `user ${hostUserId}`);
+  // Host stores differ in the field name for a display name; never show a bare id.
+  const displayName = user?.username ?? (user as { name?: string } | undefined)?.name;
+  const name = hostUserId === ownUserId ? "you" : (displayName ?? `user ${hostUserId}`);
   return (
     <span
       data-testid="host-badge"
