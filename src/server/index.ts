@@ -16,6 +16,7 @@
  * "recommend a video" affordance in the UI.
  */
 
+import { clearCookies, readCookiesStatus, saveCookies } from "../services/ytdlp-cookies";
 import type { IncomingMessage, ServerResponse } from "http";
 import type { PluginContext, TInvokerContext } from "@sharkord/plugin-sdk";
 
@@ -132,7 +133,33 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
   ctx.http.get("/stream/*", (req, res) => handleStreamRoute(req, res));
 
   // Read-only live state for the UI.
+    // Admin-Verwaltung der YouTube-Cookies (ohne Deploy, ohne SSH).
   ctx.actions.register({
+    name: "vid:cookies-status",
+    description: "Zeigt, ob YouTube-Cookies hinterlegt sind.",
+    async executes(invoker: TInvokerContext) {
+      const allowed = await ctx.permissions.userCan(Number(invoker.userId), "MANAGE_PLUGINS" as never);
+      if (!allowed) return { error: "You do not have access to this action." };
+      return readCookiesStatus();
+    },
+  });
+
+  ctx.actions.register({
+    name: "vid:cookies-set",
+    description: "Hinterlegt YouTube-Cookies (Netscape-Export).",
+    async executes(invoker: TInvokerContext, payload: { content?: string; clear?: boolean }) {
+      const allowed = await ctx.permissions.userCan(Number(invoker.userId), "MANAGE_PLUGINS" as never);
+      if (!allowed) return { error: "You do not have access to this action." };
+      if (payload?.clear === true) {
+        const removed = clearCookies();
+        return { ok: true, cleared: removed, status: readCookiesStatus() };
+      }
+      const result = saveCookies(payload?.content ?? "");
+      return { ...result, status: readCookiesStatus() };
+    },
+  });
+
+ctx.actions.register({
     name: "vid:state",
     description: "Return the now-playing snapshot for the caller's voice channel.",
     async executes(invoker: TInvokerContext) {
