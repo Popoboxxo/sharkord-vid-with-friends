@@ -17,6 +17,7 @@ import { registerHistoryCommand } from "./commands/history";
 import { registerPauseCommand } from "./commands/pause";
 import { registerResumeCommand } from "./commands/resume";
 import { registerVolumeCommand } from "./commands/volume";
+import { registerCookiesCommand } from "./commands/cookies";
 import { registerDebugCacheCommand } from "./commands/debug_cache";
 import { registerBugReportCommand } from "./commands/bug-report";
 import { registerScheduleCommand } from "./commands/schedule";
@@ -280,6 +281,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   registerPauseCommand(ctx, sc, sm, cowatch.attribution, userName);
   registerResumeCommand(ctx, sc, sm, cowatch.attribution, userName, cowatch.resume, qm);
   registerVolumeCommand(ctx, sc);
+  registerCookiesCommand(ctx as never);
   registerScheduleCommand(ctx, cowatch.schedule);
   registerVoteCommand(ctx, {
     voteManager: cowatch.votes,
