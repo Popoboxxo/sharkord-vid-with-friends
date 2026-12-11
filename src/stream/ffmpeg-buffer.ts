@@ -7,6 +7,17 @@ import { shouldRetryWithoutFormatId, shouldRetryWithCdnUrl } from "./ffmpeg-util
 import { retryYtDlpWithoutFormatId, retryYtDlpWithCdnUrl, type YtDlpDownloadState } from "./ffmpeg-download";
 import type { FfmpegLoggers } from "./ffmpeg-types";
 
+/**
+ * Wartezeit auf die ersten Videodaten von yt-dlp.
+ *
+ * 30 s waren zu knapp: bei mehreren Startversuchen hintereinander drosselt
+ * YouTube, die Daten kommen langsamer, und der Start fällt komplett um -
+ * obwohl nichts defekt ist. 90 s geben dem Download Luft.
+ */
+const INITIAL_BUFFER_TIMEOUT_MS = 90_000;
+const BUFFER_POLL_MS = 100;
+const BUFFER_POLL_ITERATIONS = Math.ceil(INITIAL_BUFFER_TIMEOUT_MS / BUFFER_POLL_MS);
+
 export async function waitForCompleteDownload(options: {
   state: YtDlpDownloadState;
   tempFilePath: string;
@@ -94,7 +105,7 @@ export async function waitForProgressiveBuffer(options: {
   loggers.log(`[${tag}]`, "Waiting for initial buffer...");
   let fileReady = false;
 
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < BUFFER_POLL_ITERATIONS; i++) {
     if (existsSync(tempFilePath)) {
       const fileSize = Bun.file(tempFilePath).size;
       if (fileSize >= minInitialBytes) {
@@ -116,7 +127,7 @@ export async function waitForProgressiveBuffer(options: {
     if (shouldRetry) {
       await retryYtDlpWithoutFormatId(state, { tempFilePath, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, loggers, tag });
       loggers.log(`[${tag}]`, "Retry download started, waiting again for initial buffer...");
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < BUFFER_POLL_ITERATIONS; i++) {
         if (existsSync(tempFilePath)) {
           const fileSize = Bun.file(tempFilePath).size;
           if (fileSize >= minInitialBytes) {
@@ -140,7 +151,7 @@ export async function waitForProgressiveBuffer(options: {
     if (shouldRetryCdn) {
       await retryYtDlpWithCdnUrl(state, { tempFilePath, ytDlpPath, binDir, sourceUrl, streamType, debugEnabled, videoId, loggers, tag });
       loggers.log(`[${tag}]`, "[CDN fallback] Retry started, waiting for initial buffer...");
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < BUFFER_POLL_ITERATIONS; i++) {
         if (existsSync(tempFilePath)) {
           const fileSize = Bun.file(tempFilePath).size;
           if (fileSize >= minInitialBytes) {
@@ -160,10 +171,10 @@ export async function waitForProgressiveBuffer(options: {
   }
 
   if (!fileReady) {
-    loggers.error(`[${tag}]`, `Temp file not ready after 30s! yt-dlp may have failed.`);
+    loggers.error(`[${tag}]`, `Temp file not ready after ${INITIAL_BUFFER_TIMEOUT_MS / 1000}s! yt-dlp may have failed or YouTube is throttling.`);
     try { (state.proc as ReturnType<typeof Bun.spawn> | null)?.kill("SIGTERM"); } catch { /* */ }
     cleanup();
-    throw new Error(`${tag}: yt-dlp download failed — no data received after 30s`);
+    throw new Error(`${tag}: yt-dlp download failed — no data received after ${INITIAL_BUFFER_TIMEOUT_MS / 1000}s (YouTube may be throttling; try again)`);
   }
 
   if (state.proc !== null && state.exitCode === null && state.exit !== null) {

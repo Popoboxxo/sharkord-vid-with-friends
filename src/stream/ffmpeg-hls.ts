@@ -119,7 +119,7 @@ export const spawnFfmpegForHLS = async (
   let videoReady = false;
   let audioReady = false;
 
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 900; i++) {
     if (!videoReady && existsSync(tempVideoFile)) {
       const size = Bun.file(tempVideoFile).size;
       if (size > 10000) {
@@ -139,7 +139,7 @@ export const spawnFfmpegForHLS = async (
   }
 
   if (!videoReady || !audioReady) {
-    loggers.error?.(tag, "Download timeout — files not ready after 30s");
+    loggers.error?.(tag, "Download timeout — files not ready after 90s");
     try { ytDlpVideo.kill("SIGTERM"); } catch { /* */ }
     try { ytDlpAudio.kill("SIGTERM"); } catch { /* */ }
     throw new Error(`${tag}: Download failed — temp files not ready`);
