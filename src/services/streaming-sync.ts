@@ -16,6 +16,7 @@ import {
   DRIFT_SAMPLE_MIN_COUNT,
   DRIFT_ADAPT_WINDOW_SECONDS,
   MAX_DELAY_STEP_PER_STREAM_MS,
+  FIRST_CORRECTION_MAX_STEP_MS,
   MIN_AUDIO_DELAY_MS,
   MAX_AUDIO_DELAY_MS,
 } from "./streaming-state";
@@ -91,9 +92,12 @@ export const collectDriftSample = (ctx: PluginContext, sync: StreamSyncContext):
     const avgDriftMs = computeTrimmedAverageMs(sync.driftSamplesMs);
     const currentDelay = sync.audioSyncDelayMs;
     const targetDelay = Math.round(currentDelay + avgDriftMs * DRIFT_ADAPT_GAIN);
+    // Erste Korrektur darf springen (der gemessene Startversatz ist groß),
+    // danach bleibt es beim feinen Schritt.
+    const stepLimit = currentDelay === 0 ? FIRST_CORRECTION_MAX_STEP_MS : MAX_DELAY_STEP_PER_STREAM_MS;
     const stepLimitedDelay = Math.max(
-      currentDelay - MAX_DELAY_STEP_PER_STREAM_MS,
-      Math.min(currentDelay + MAX_DELAY_STEP_PER_STREAM_MS, targetDelay)
+      currentDelay - stepLimit,
+      Math.min(currentDelay + stepLimit, targetDelay)
     );
     const adaptedDelay = Math.max(MIN_AUDIO_DELAY_MS, Math.min(MAX_AUDIO_DELAY_MS, stepLimitedDelay));
 

@@ -8,7 +8,11 @@ export const DEFAULT_PROGRESSIVE_AUDIO_DELAY_MS = 650;
 export const DEFAULT_FULL_DOWNLOAD_AUDIO_DELAY_MS = 600;
 
 export const MIN_AUDIO_DELAY_MS = 0;
-export const MAX_AUDIO_DELAY_MS = 1800;
+// 1800 ms war zu klein: im Betrieb gemessene Versätze lagen bei 5-7 s (Video
+// startet, sobald 10 MB gepuffert sind; Audio wartet auf den Download-Abschluss).
+// Mit einer Obergrenze von 1,8 s konnte die Regelung solche Versätze nie
+// ausgleichen - der Ton blieb dauerhaft hinter dem Bild.
+export const MAX_AUDIO_DELAY_MS = 8000;
 
 // Drift adaptation constants
 export const DRIFT_ADAPT_WINDOW_SECONDS = 25;
@@ -16,6 +20,9 @@ export const DRIFT_SAMPLE_MIN_COUNT = 8;
 export const DRIFT_ADAPT_GAIN = 0.5;
 export const DRIFT_PAIR_MAX_AGE_MS = 1200;
 export const MAX_DELAY_STEP_PER_STREAM_MS = 220;
+// Die erste Korrektur darf springen: 220 ms Schritte pro Stream bräuchten für
+// 7 s rund 32 Streams. Danach wird wieder fein nachgeregelt.
+export const FIRST_CORRECTION_MAX_STEP_MS = 3000;
 
 // REQ-050: Track last mode per channel to reset adaptive delay on mode switch
 export const adaptiveAudioDelayMsByChannel = new Map<number, number>();

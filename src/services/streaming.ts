@@ -218,7 +218,10 @@ export const startStream = async (
         if (!streamManager.isActive(channelId)) { clearInterval(avTimer); return; }
         const vPts = ffmpegVideoProc.getLastPtsSeconds();
         const aPts = ffmpegAudioProc.getLastPtsSeconds();
-        if (vPts === 0 && aPts === 0) return;
+        // Nur vergleichen, wenn BEIDE Prozesse einen PTS melden. Vorher wurde
+        // bei aPts=0 die reine Abspielposition als "Drift" geloggt (77 s,
+        // 161 s, 242 s) - Alarm ohne Aussage, und die Regelung reagierte darauf.
+        if (vPts <= 0 || aPts <= 0) return;
         const driftMs = Math.round((aPts - vPts) * 1000);
         if (Math.abs(driftMs) > 40) {
           ctx.logger.error(`[stream:${channelId}] [av-sync] WARNING: AV drift ${driftMs}ms`);
