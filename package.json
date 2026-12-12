@@ -1,6 +1,6 @@
 {
   "name": "sharkord-vid-with-friends",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "module": "src/server/index.ts",
   "sharkord": {
     "name": "Vid With Friends",
