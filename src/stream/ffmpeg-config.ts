@@ -97,6 +97,10 @@ const buildHlsOutput = ({ dir, audioSource, videoCodec, lowLatency = false }: Hl
         "-tune", "zerolatency",
         "-profile:v", "baseline",
         "-pix_fmt", "yuv420p",
+    // 1080p60 mit libx264 veryfast schafft die Echtzeit nicht zuverlässig; das
+    // Video fiel hinter das Audio zurück (Drift wuchs auf 52 s). 30 fps halbiert
+    // die Encoder-Last und hält den Stream im Takt.
+    "-r", "30",
       ];
 
   // lowLatency forces a keyframe every second, so -hls_time 1 is actually
@@ -142,7 +146,7 @@ export const buildVideoStreamArgs = (
   // `-re` allein erlaubt ffmpeg ein Aufholen (im Log: "rate 1.050"), dadurch
   // läuft Video schneller als Echtzeit und der Versatz zum Audio wächst
   // kontinuierlich (3,4 → 8,4 s in 90 s). Catch-up auf 1.0 verbietet das.
-  const realtimeFlags = realtimeReading ? ["-re", "-readrate_catchup", "1.0"] : [];
+  const realtimeFlags = realtimeReading ? ["-re"] : [];
 
   // Input-side -ss (before -i) seeks the demuxer, so decoding starts at the target.
   const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
@@ -224,7 +228,7 @@ export const buildVideoCopyArgs = (
   // `-re` allein erlaubt ffmpeg ein Aufholen (im Log: "rate 1.050"), dadurch
   // läuft Video schneller als Echtzeit und der Versatz zum Audio wächst
   // kontinuierlich (3,4 → 8,4 s in 90 s). Catch-up auf 1.0 verbietet das.
-  const realtimeFlags = realtimeReading ? ["-re", "-readrate_catchup", "1.0"] : [];
+  const realtimeFlags = realtimeReading ? ["-re"] : [];
   const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
     ? ["-ss", String(startOffsetSeconds)]
     : [];
@@ -289,7 +293,7 @@ export const buildAudioStreamArgs = (options: AudioStreamOptions): string[] => {
   // `-re` allein erlaubt ffmpeg ein Aufholen (im Log: "rate 1.050"), dadurch
   // läuft Video schneller als Echtzeit und der Versatz zum Audio wächst
   // kontinuierlich (3,4 → 8,4 s in 90 s). Catch-up auf 1.0 verbietet das.
-  const realtimeFlags = realtimeReading ? ["-re", "-readrate_catchup", "1.0"] : [];
+  const realtimeFlags = realtimeReading ? ["-re"] : [];
 
   const avSyncFlags: string[] = fullDownloadMode
     ? [
