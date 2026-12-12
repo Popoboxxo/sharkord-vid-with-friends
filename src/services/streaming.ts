@@ -223,11 +223,12 @@ export const startStream = async (
         // 161 s, 242 s) - Alarm ohne Aussage, und die Regelung reagierte darauf.
         if (vPts <= 0 || aPts <= 0) return;
         const driftMs = Math.round((aPts - vPts) * 1000);
-        if (Math.abs(driftMs) > 40) {
-          ctx.logger.error(`[stream:${channelId}] [av-sync] WARNING: AV drift ${driftMs}ms`);
-        } else {
-          ctx.logger.debug(`[stream:${channelId}] [av-sync] drift=${driftMs}ms`);
-        }
+        // Nur noch Debug: diese Zahl vergleicht die zuletzt gemeldeten PTS von
+        // ZWEI unabhängigen Prozessen (TS-Muxer vs. WebM-Input) und ist damit
+        // nicht die Wahrheit über den Versatz. Gemessen im ausgelieferten
+        // HLS-Segment (gemeinsame Zeitbasis) sind es 7-16 ms, während dieser
+        // Wert 5-21 s meldete. Verbindlich ist e2e/av-sync-segments.sh.
+        ctx.logger.debug(`[stream:${channelId}] [av-sync] process-pts delta=${driftMs}ms (informational)`);
       }, 5000);
     }
 
