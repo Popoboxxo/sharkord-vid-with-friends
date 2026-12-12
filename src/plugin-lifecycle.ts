@@ -144,8 +144,8 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       name: "Video-Pipeline",
       type: "enum",
       description:
-        "transcode = libx264 (Baseline 3.1, CPU-heavy); copy = H.264 passthrough with the producer declaring the source profile/level.",
-      defaultValue: "transcode",
+        "copy = H.264 passthrough (source profile/level is declared, no encoder in the path); transcode = libx264 re-encode (CPU-heavy, was the default). Copy is the default because the 1080p60 transcode cannot hold realtime: measured A/V drift grew to 15-50 s.",
+      defaultValue: "copy",
       options: [
         { value: "transcode", label: "Transcode (libx264, Baseline)" },
         { value: "copy", label: "Copy (Passthrough, Quell-Profil)" },
