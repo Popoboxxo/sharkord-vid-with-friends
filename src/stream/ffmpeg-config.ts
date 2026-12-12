@@ -139,7 +139,10 @@ export const buildVideoStreamArgs = (
   } = options;
   const bitrateNorm = normalizeBitrate(bitrate);
 
-  const realtimeFlags = realtimeReading ? ["-re"] : [];
+  // `-re` allein erlaubt ffmpeg ein Aufholen (im Log: "rate 1.050"), dadurch
+  // läuft Video schneller als Echtzeit und der Versatz zum Audio wächst
+  // kontinuierlich (3,4 → 8,4 s in 90 s). Catch-up auf 1.0 verbietet das.
+  const realtimeFlags = realtimeReading ? ["-re", "-readrate_catchup", "1.0"] : [];
 
   // Input-side -ss (before -i) seeks the demuxer, so decoding starts at the target.
   const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
@@ -218,7 +221,10 @@ export const buildVideoCopyArgs = (
     lowLatency = false,
   } = options;
 
-  const realtimeFlags = realtimeReading ? ["-re"] : [];
+  // `-re` allein erlaubt ffmpeg ein Aufholen (im Log: "rate 1.050"), dadurch
+  // läuft Video schneller als Echtzeit und der Versatz zum Audio wächst
+  // kontinuierlich (3,4 → 8,4 s in 90 s). Catch-up auf 1.0 verbietet das.
+  const realtimeFlags = realtimeReading ? ["-re", "-readrate_catchup", "1.0"] : [];
   const seekFlags = Number.isFinite(startOffsetSeconds) && startOffsetSeconds > 0
     ? ["-ss", String(startOffsetSeconds)]
     : [];
@@ -280,7 +286,10 @@ export const buildAudioStreamArgs = (options: AudioStreamOptions): string[] => {
   }
 
   const audioFilterArgs = filterGraph.length > 0 ? ["-af", filterGraph.join(",")] : [];
-  const realtimeFlags = realtimeReading ? ["-re"] : [];
+  // `-re` allein erlaubt ffmpeg ein Aufholen (im Log: "rate 1.050"), dadurch
+  // läuft Video schneller als Echtzeit und der Versatz zum Audio wächst
+  // kontinuierlich (3,4 → 8,4 s in 90 s). Catch-up auf 1.0 verbietet das.
+  const realtimeFlags = realtimeReading ? ["-re", "-readrate_catchup", "1.0"] : [];
 
   const avSyncFlags: string[] = fullDownloadMode
     ? [
