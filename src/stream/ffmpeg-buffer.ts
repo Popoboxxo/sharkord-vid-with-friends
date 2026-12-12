@@ -102,14 +102,23 @@ export async function waitForProgressiveBuffer(options: {
   } = options;
 
   const minInitialBytes = streamType === "video" ? 10_000_000 : 100_000;
+  // Audio downloads are short (a few MB) and finish in seconds, but yt-dlp
+  // writes them incrementally: starting ffmpeg at 100 KB made it read to EOF
+  // after ~7 s, exit 255, and the AV-sync watchdog killed the whole stream
+  // ("Video ended before audio"). So for audio we wait for the download to
+  // complete, with a bounded fallback for unusually long files.
+  const waitForCompletion = streamType !== "video";
+  const completionDeadline = Date.now() + 20_000;
   loggers.log(`[${tag}]`, "Waiting for initial buffer...");
   let fileReady = false;
 
   for (let i = 0; i < BUFFER_POLL_ITERATIONS; i++) {
     if (existsSync(tempFilePath)) {
       const fileSize = Bun.file(tempFilePath).size;
-      if (fileSize >= minInitialBytes) {
-        loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB), starting ffmpeg...`);
+      const downloadDone = state.exitCode !== null;
+      const completionWindowOpen = waitForCompletion && !downloadDone && Date.now() < completionDeadline;
+      if (fileSize >= minInitialBytes && !completionWindowOpen) {
+        loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB, download ${downloadDone ? "complete" : "running"}), starting ffmpeg...`);
         onPhaseChange?.("BUFFERING");
         fileReady = true;
         break;
