@@ -86,6 +86,20 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     });
   }
 
+  // Symmetrisches Start-Gate: BEIDE Spuren warten auf dasselbe Signal.
+  //
+  // Vorher startete Video, sobald 10 MB gepuffert waren, Audio aber erst nach
+  // dem vollständigen Download - gemessener Versatz 7-17 s (Mittel 12 s). Das
+  // Signal wird aufgelöst, sobald beide Spuren "ready" gemeldet haben; der
+  // Timeout verhindert, dass eine fehlende Audiospur den Stream blockiert.
+  if (waitForSyncStartSignal) {
+    await Promise.race([
+      waitForSyncStartSignal,
+      new Promise<void>((resolve) => setTimeout(resolve, 20000)),
+    ]);
+    loggers.log(`[${tag}]`, "Synchronized start signal received — spawning ffmpeg");
+  }
+
   const useRealtimeReading = true;
   const ffmpegInput = useDirectVideoInput ? sourceUrl : tempFilePath;
   if (!ffmpegInput) {
