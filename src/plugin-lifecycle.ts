@@ -65,6 +65,11 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       ctx.logger.error(`[seek] Failed to restart stream at ${positionSeconds}s:`, err);
     });
   });
+  // Real end of playback (queue exhausted / skipped last item) tears the
+  // pipeline down; the controller only tracks state.
+  sc.setStopHandler((channelId) => {
+    sm.cleanup(channelId);
+  });
 
   setQueueManager(qm);
   setStreamManager(sm);
@@ -92,17 +97,6 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       type: "number",
       description: "Default playback volume when a new video starts. [REQ-018-C]",
       defaultValue: DEFAULT_SETTINGS.DEFAULT_VOLUME,
-    },
-    {
-      key: "syncMode",
-      name: "Synchronisierungs-Modus",
-      type: "enum",
-      description: "Server-Streaming vs Client-Sync. [REQ-018-D]",
-      defaultValue: DEFAULT_SETTINGS.SYNC_MODE,
-      options: [
-        { value: "server", label: "Server-Streaming (Standard)" },
-        { value: "client", label: "Client-Sync (Hybrid/YouTube Player)" },
-      ],
     },
     {
       key: "fullDownloadMode",
@@ -137,12 +131,15 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ] as const);
 
   setSettingsAccessor({ get: (key) => registeredSettings.get(key as never) });
+  // REQ-018-C: the configured default volume applies to channels that have not
+  // set an explicit volume yet.
+  sc.setDefaultVolume(resolveEffectiveSettings(ctx).defaultVolume);
 
   // Register commands. SDK 2: `ctx.commands.register({ name, executes })`.
   registerPlayCommand(ctx, qm, sc);
   registerQueueCommand(ctx, qm);
   registerSkipCommand(ctx, sc, sm);
-  registerRemoveCommand(ctx, qm);
+  registerRemoveCommand(ctx, qm, sc);
   registerStopCommand(ctx, sc, sm);
   registerNowPlayingCommand(ctx, qm);
   registerHistoryCommand(ctx, qm);
@@ -164,6 +161,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ctx.events.on("setting:set", (payload) => {
     const overrides = extractRuntimeSettingOverrides(payload);
     setRuntimeSettingsOverrides({ ...runtimeSettingsOverrides, ...overrides });
+    sc.setDefaultVolume(resolveEffectiveSettings(ctx).defaultVolume);
     previousSettingsSnapshot = logSettingsSnapshot(ctx, "setting:set", payload, previousSettingsSnapshot);
   });
 

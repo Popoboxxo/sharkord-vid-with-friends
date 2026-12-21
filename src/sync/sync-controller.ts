@@ -56,6 +56,10 @@ export class SyncController {
   private readonly queueManager: QueueManager;
   private readonly startStream: StartStreamFn;
   private seekHandler: SeekHandler | null = null;
+  /** Tears down the running pipeline (processes, producers, stream tile). */
+  private stopHandler: ((channelId: number) => void) | null = null;
+  /** Volume for channels that have not been touched yet (from plugin settings). */
+  private defaultVolume: number = DEFAULT_SETTINGS.DEFAULT_VOLUME;
   /** Pending end-of-stream events to swallow, per channel (a seek kills the old pipeline). */
   private readonly suppressedEnds = new Map<number, number>();
 
@@ -67,6 +71,17 @@ export class SyncController {
   /** Register the (optional) seek capability. Without it seek() reports seek_unsupported. */
   setSeekHandler(handler: SeekHandler | null): void {
     this.seekHandler = handler;
+  }
+
+  /** Register the (optional) stream teardown used when playback really ends. */
+  setStopHandler(handler: ((channelId: number) => void) | null): void {
+    this.stopHandler = handler;
+  }
+
+  /** Default volume for channels without an explicit volume yet (REQ-018-C). */
+  setDefaultVolume(volume: number): void {
+    if (!Number.isFinite(volume)) return;
+    this.defaultVolume = Math.min(100, Math.max(0, volume));
   }
 
   /** Whether this controller can restart the pipeline at an arbitrary position. */
@@ -169,6 +184,7 @@ export class SyncController {
     } else {
       this.setPlaying(channelId, false);
       this.setHostUserId(channelId, null);
+      this.stopHandler?.(channelId);
     }
   }
 
@@ -201,7 +217,15 @@ export class SyncController {
     // Killing the old pipeline fires its end handler; that must not advance the queue.
     this.suppressedEnds.set(channelId, (this.suppressedEnds.get(channelId) ?? 0) + 1);
     this.setPosition(channelId, seconds);
-    await this.startStream(channelId, current, seconds);
+    try {
+      await this.startStream(channelId, current, seconds);
+    } catch (err) {
+      // A failed restart must not leave a suppression behind: the next real
+      // end of a stream would be swallowed and auto-advance would stop.
+      const pending = this.suppressedEnds.get(channelId) ?? 0;
+      if (pending > 0) this.suppressedEnds.set(channelId, pending - 1);
+      throw err;
+    }
   }
 
   /**
@@ -226,6 +250,9 @@ export class SyncController {
     } else {
       this.setPlaying(channelId, false);
       this.setHostUserId(channelId, null);
+      // Release producers, transports and the stream tile: without this the
+      // channel kept a dead stream entry until the next start.
+      this.stopHandler?.(channelId);
     }
   }
 
@@ -258,7 +285,7 @@ export class SyncController {
     return this.states.get(channelId) ?? {
       isPlaying: false,
       isPaused: false,
-      volume: DEFAULT_SETTINGS.DEFAULT_VOLUME,
+      volume: this.defaultVolume,
       position: 0,
       positionBase: 0,
       hostUserId: null,
@@ -271,7 +298,7 @@ export class SyncController {
       state = {
         isPlaying: false,
         isPaused: false,
-        volume: DEFAULT_SETTINGS.DEFAULT_VOLUME,
+        volume: this.defaultVolume,
         position: 0,
         positionBase: 0,
         hostUserId: null,

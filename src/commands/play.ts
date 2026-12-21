@@ -56,9 +56,9 @@ export const registerPlayCommand = (
         throw new Error("Please provide a YouTube URL or search query.");
       }
 
-      if (syncController.isPlaying(channelId)) {
-        return "A video is already playing in this channel. Use /vid-stop to stop it first.";
-      }
+      // REQ-004: while something plays, a new request joins the queue; the
+      // active stream (REQ-035: one stream per channel) keeps running.
+      const queuedBehindActive = syncController.isPlaying(channelId);
 
       let sourceUrl = args.query.trim();
       const queryDisplay = args.query.trim();
@@ -129,19 +129,36 @@ export const registerPlayCommand = (
 
         queueManager.add(channelId, item);
 
+        // Still playing by the time the resolve finished: the item waits in
+        // the queue; the host and the running stream are left untouched.
+        if (syncController.isPlaying(channelId)) {
+          const size = queueManager.getState(channelId).size;
+          ctx.logger.log(`[watch] Queued: "${resolved.title}" (position ${size})`);
+          return;
+        }
+
         // The user who started playback is the host and keeps the controls.
         syncController.setHostUserId(channelId, invoker.userId);
 
-        syncController.play(channelId).catch((err: unknown) => {
+        try {
+          await syncController.play(channelId);
+        } catch (err) {
           const errorMsg = err instanceof Error ? err.message : String(err);
           ctx.logger.error(`[watch] Failed to start stream:`, errorMsg);
           queueManager.remove(channelId, 1);
-        });
+          syncController.setPlaying(channelId, false);
+          syncController.setHostUserId(channelId, null);
+        }
       })();
 
       // REQ-053-B: LOADING-Indikator bis echtes Stream-Starten
       // Sofort nach Join: "🔄 Loading..." für sofortige visuelle Rückmeldung
       const isSearch = sourceUrl.startsWith("ytsearch:");
+      if (queuedBehindActive) {
+        return isSearch
+          ? `🔄 Searching for "${queryDisplay}" and adding it to the queue...`
+          : `🔄 Loading video and adding it to the queue...`;
+      }
       return isSearch
         ? `🔄 Searching for "${queryDisplay}"...`
         : `🔄 Loading video...`;

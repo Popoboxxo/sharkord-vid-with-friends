@@ -2,10 +2,59 @@
  * Buffer / download wait logic for progressive and complete download modes.
  */
 
-import { existsSync, unlinkSync } from "fs";
-import { shouldRetryWithoutFormatId, shouldRetryWithCdnUrl } from "./ffmpeg-utils";
+import { existsSync } from "fs";
+import { isInitialBufferReady, shouldRetryWithoutFormatId, shouldRetryWithCdnUrl } from "./ffmpeg-utils";
 import { retryYtDlpWithoutFormatId, retryYtDlpWithCdnUrl, type YtDlpDownloadState } from "./ffmpeg-download";
 import type { FfmpegLoggers } from "./ffmpeg-types";
+
+const BUFFER_POLL_INTERVAL_MS = 100;
+const BUFFER_POLL_MAX_ATTEMPTS = 300;
+const SYNC_START_TIMEOUT_MS = 15_000;
+
+/** Wait until the temp file holds enough data (or the download finished). */
+const pollForBuffer = async (options: {
+  state: YtDlpDownloadState;
+  tempFilePath: string;
+  minInitialBytes: number;
+  tag: string;
+  loggers: FfmpegLoggers;
+  onReady?: () => void;
+}): Promise<boolean> => {
+  const { state, tempFilePath, minInitialBytes, tag, loggers, onReady } = options;
+
+  for (let i = 0; i < BUFFER_POLL_MAX_ATTEMPTS; i++) {
+    const fileSize = existsSync(tempFilePath) ? Bun.file(tempFilePath).size : 0;
+    if (isInitialBufferReady(fileSize, minInitialBytes, state.exitCode)) {
+      loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB), starting ffmpeg...`);
+      onReady?.();
+      return true;
+    }
+    if (state.exitCode !== null && state.exitCode !== 0 && state.exitCode !== 143) {
+      loggers.log(`[${tag}]`, `[yt-dlp] Exited with code ${state.exitCode} — aborting buffer wait early`);
+      return false;
+    }
+    await new Promise<void>((r) => setTimeout(r, BUFFER_POLL_INTERVAL_MS));
+  }
+  return false;
+};
+
+/** Wait for the shared "both tracks ready" start signal (bounded). */
+const awaitSyncStart = async (options: {
+  tag: string;
+  loggers: FfmpegLoggers;
+  waitForSyncStartSignal?: Promise<void>;
+}): Promise<void> => {
+  const { tag, loggers, waitForSyncStartSignal } = options;
+  if (!waitForSyncStartSignal) return;
+  loggers.log(`[${tag}]`, "Waiting for synchronized track start signal...");
+  const startSyncResult = await Promise.race([
+    waitForSyncStartSignal.then(() => "ready" as const),
+    new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), SYNC_START_TIMEOUT_MS)),
+  ]);
+  if (startSyncResult === "timeout") {
+    loggers.error(`[${tag}]`, "Synchronized start wait timed out; starting track anyway.");
+  }
+};
 
 export async function waitForCompleteDownload(options: {
   state: YtDlpDownloadState;
@@ -54,16 +103,7 @@ export async function waitForCompleteDownload(options: {
   if (notifyReadyForSyncStart) {
     notifyReadyForSyncStart();
   }
-  if (waitForSyncStartSignal) {
-    loggers.log(`[${tag}]`, "Waiting for synchronized track start signal...");
-    const startSyncResult = await Promise.race([
-      waitForSyncStartSignal.then(() => "ready" as const),
-      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 15_000)),
-    ]);
-    if (startSyncResult === "timeout") {
-      loggers.error(`[${tag}]`, "Synchronized start wait timed out; starting track anyway.");
-    }
-  }
+  await awaitSyncStart({ tag, loggers, waitForSyncStartSignal });
 }
 
 export async function waitForProgressiveBuffer(options: {
@@ -92,71 +132,25 @@ export async function waitForProgressiveBuffer(options: {
 
   const minInitialBytes = streamType === "video" ? 10_000_000 : 100_000;
   loggers.log(`[${tag}]`, "Waiting for initial buffer...");
-  let fileReady = false;
 
-  for (let i = 0; i < 300; i++) {
-    if (existsSync(tempFilePath)) {
-      const fileSize = Bun.file(tempFilePath).size;
-      if (fileSize >= minInitialBytes) {
-        loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB), starting ffmpeg...`);
-        onPhaseChange?.("BUFFERING");
-        fileReady = true;
-        break;
-      }
-    }
-    if (state.exitCode !== null && state.exitCode !== 0 && state.exitCode !== 143) {
-      loggers.log(`[${tag}]`, `[yt-dlp] Exited with code ${state.exitCode} — aborting buffer wait early`);
-      break;
-    }
-    await new Promise<void>(r => setTimeout(r, 100));
+  const retryOptions = { tempFilePath, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, loggers, tag };
+  const bufferOptions = {
+    state, tempFilePath, minInitialBytes, tag, loggers,
+    onReady: () => onPhaseChange?.("BUFFERING"),
+  };
+
+  let fileReady = await pollForBuffer(bufferOptions);
+
+  if (!fileReady && shouldRetryWithoutFormatId(state.exitCode, state.stderrText, preferredFormatId)) {
+    await retryYtDlpWithoutFormatId(state, retryOptions);
+    loggers.log(`[${tag}]`, "Retry download started, waiting again for initial buffer...");
+    fileReady = await pollForBuffer(bufferOptions);
   }
 
-  if (!fileReady) {
-    const shouldRetry = shouldRetryWithoutFormatId(state.exitCode, state.stderrText, preferredFormatId);
-    if (shouldRetry) {
-      await retryYtDlpWithoutFormatId(state, { tempFilePath, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, loggers, tag });
-      loggers.log(`[${tag}]`, "Retry download started, waiting again for initial buffer...");
-      for (let i = 0; i < 300; i++) {
-        if (existsSync(tempFilePath)) {
-          const fileSize = Bun.file(tempFilePath).size;
-          if (fileSize >= minInitialBytes) {
-            loggers.log(`[${tag}]`, `Temp file ready after retry (${Math.round(fileSize / 1024)} KB), starting ffmpeg...`);
-            onPhaseChange?.("BUFFERING");
-            fileReady = true;
-            break;
-          }
-        }
-        if (state.exitCode !== null && state.exitCode !== 0 && state.exitCode !== 143) {
-          loggers.log(`[${tag}]`, `[yt-dlp] Exited with code ${state.exitCode} — aborting buffer wait early`);
-          break;
-        }
-        await new Promise<void>(r => setTimeout(r, 100));
-      }
-    }
-  }
-
-  if (!fileReady) {
-    const shouldRetryCdn = shouldRetryWithCdnUrl(state.exitCode, state.stderrText, sourceUrl, youtubeUrl);
-    if (shouldRetryCdn) {
-      await retryYtDlpWithCdnUrl(state, { tempFilePath, ytDlpPath, binDir, sourceUrl, streamType, debugEnabled, videoId, loggers, tag });
-      loggers.log(`[${tag}]`, "[CDN fallback] Retry started, waiting for initial buffer...");
-      for (let i = 0; i < 300; i++) {
-        if (existsSync(tempFilePath)) {
-          const fileSize = Bun.file(tempFilePath).size;
-          if (fileSize >= minInitialBytes) {
-            loggers.log(`[${tag}]`, `Temp file ready after CDN fallback (${Math.round(fileSize / 1024)} KB), starting ffmpeg...`);
-            onPhaseChange?.("BUFFERING");
-            fileReady = true;
-            break;
-          }
-        }
-        if (state.exitCode !== null && state.exitCode !== 0 && state.exitCode !== 143) {
-          loggers.log(`[${tag}]`, `[yt-dlp] Exited with code ${state.exitCode} — aborting buffer wait early`);
-          break;
-        }
-        await new Promise<void>(r => setTimeout(r, 100));
-      }
-    }
+  if (!fileReady && shouldRetryWithCdnUrl(state.exitCode, state.stderrText, sourceUrl, youtubeUrl)) {
+    await retryYtDlpWithCdnUrl(state, retryOptions);
+    loggers.log(`[${tag}]`, "[CDN fallback] Retry started, waiting for initial buffer...");
+    fileReady = await pollForBuffer(bufferOptions);
   }
 
   if (!fileReady) {
@@ -166,25 +160,12 @@ export async function waitForProgressiveBuffer(options: {
     throw new Error(`${tag}: yt-dlp download failed — no data received after 30s`);
   }
 
-  if (state.proc !== null && state.exitCode === null && state.exit !== null) {
-    loggers.log(`[${tag}]`, "[yt-dlp] Waiting for download to complete before starting ffmpeg (max 120s)...");
-    const ytDlpResult = await Promise.race([
-      (state.exit as Promise<number>).then((code: number) => ({ status: "done" as const, code })),
-      new Promise<{ status: "timeout" }>((resolve) => setTimeout(() => resolve({ status: "timeout" }), 120_000)),
-    ]);
-    if (ytDlpResult.status === "timeout") {
-      loggers.error(`[${tag}]`, "[yt-dlp] Download wait timed out after 120s — starting ffmpeg on partial file.");
-    } else if (ytDlpResult.code !== 0 && ytDlpResult.code !== 143) {
-      loggers.error(`[${tag}]`, `[yt-dlp] Download ended with error code ${ytDlpResult.code} — attempting ffmpeg on partial file.`);
-    } else {
-      await Bun.sleep(200);
-      try {
-        const finalFileSize = existsSync(tempFilePath) ? Bun.file(tempFilePath).size : 0;
-        loggers.log(`[${tag}]`, `[yt-dlp] Download confirmed complete — final file size: ${Math.round(finalFileSize / 1024)} KB`);
-      } catch {
-        loggers.log(`[${tag}]`, "[yt-dlp] Download confirmed complete");
-      }
-    }
+  // Progressive mode starts as soon as the buffer is there: yt-dlp keeps
+  // writing while ffmpeg reads the growing file at 1x. Waiting for the whole
+  // download here (the old behaviour, capped at 120s) turned "progressive"
+  // into a full download for every long video.
+  if (state.proc !== null && state.exitCode === null) {
+    loggers.log(`[${tag}]`, "[yt-dlp] Download continues in the background while ffmpeg reads the growing file.");
   } else {
     loggers.log(`[${tag}]`, "[yt-dlp] Download already complete when ffmpeg starts.");
   }
@@ -192,14 +173,5 @@ export async function waitForProgressiveBuffer(options: {
   if (notifyReadyForSyncStart) {
     notifyReadyForSyncStart();
   }
-  if (waitForSyncStartSignal) {
-    loggers.log(`[${tag}]`, "Waiting for synchronized track start signal...");
-    const startSyncResult = await Promise.race([
-      waitForSyncStartSignal.then(() => "ready" as const),
-      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 15_000)),
-    ]);
-    if (startSyncResult === "timeout") {
-      loggers.error(`[${tag}]`, "Synchronized start wait timed out; starting track anyway.");
-    }
-  }
+  await awaitSyncStart({ tag, loggers, waitForSyncStartSignal });
 }

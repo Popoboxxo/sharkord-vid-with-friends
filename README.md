@@ -6,7 +6,9 @@
 > A complete stability refactor is planned before the first stable release.
 
 A Sharkord plugin for watching YouTube videos together in voice channels.
-Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees frame-accurate synchronization for all participants.
+Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** delivers one
+shared stream to every participant in the channel, with an audio delay that is
+measured and corrected per stream (see "Synchronisation" below).
 
 > [!WARNING]
 > ## VibeCoding Experiment — Read Before Using
@@ -25,15 +27,16 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 ## Known Issues & Limitations (Alpha)
 
-- **Audio/video sync** can drift during long playback sessions
-- **Auto-advance** may occasionally hang between queue items
-- **Pause/resume** does not always restore the stream cleanly
-- **Hybrid-sync mode** (client-side YouTube player) is experimental and largely untested
-- **Queue operations** (skip, remove) can produce race conditions under load
+- **Pause/resume** pauses the RTP producers, not the ffmpeg pipeline: the video
+  jumps ahead by the paused duration when resumed
+- **Seek** restarts the pipeline and downloads the item again (no byte-range or
+  cache reuse yet)
+- **Volume control** changes take effect with the next video (the gain is baked
+  into the ffmpeg filter at start)
+- **No reconnect logic** — if the Mediasoup transport drops, a manual `/vid-stop`
+  + replay is needed
+- **UI components** poll the server state every 3–5 seconds
 - **Error handling** is minimal — invalid URLs or network issues may cause silent failures
-- **UI components** (NowPlaying badge, Queue panel) may not update in real-time
-- **Volume control** changes may not take effect until the next track
-- **No reconnection logic** — if the Mediasoup transport drops, a manual `/vid-stop` + replay is needed
 
 ## Features
 
@@ -48,7 +51,7 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `/vid-watch` | `<query>` (string) | Play a YouTube video (URL or search query). Rejected if another video is already active in the same channel. |
+| `/vid-watch` | `<query>` (string) | Play a YouTube video (URL or search query). If a video is already playing in the channel, the request is added to the queue. |
 | `/vid-queue` | — | Display the current video queue with durations. |
 | `/vid-skip` | — | Skip the current video and play the next in queue. |
 | `/vid-remove` | `<position>` (number) | Remove a video from the queue by position (use `/vid-queue` to see positions). |
@@ -65,11 +68,11 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| **Sync Mode** | Select | `server` | How videos are synchronized: Server-Side (RTP) or Client-Side (YouTube Player) |
 | **Video Bitrate** | Number | `3000` | Video bitrate (kbps) for RTP streaming (e.g., 3000, 4000) |
 | **Audio Bitrate** | Number | `128` | Audio bitrate (kbps) for RTP streaming (e.g., 128, 192) |
-| **Default Volume** | Number | `75` | Default playback volume (0-100) |
-| **Full Download Mode** | Boolean | `false` | If enabled, wait for full video download before playback; if disabled, play during download |
+| **Default Volume** | Number | `75` | Default playback volume (0-100) for channels that have not set a volume yet |
+| **Full Download Mode** | Boolean | `false` | If enabled, wait for full video download before playback; if disabled, playback starts as soon as the initial buffer is there and the download continues in the background |
+| **Video Pipeline** | Select | `transcode` | `transcode` = libx264 Baseline 3.1 (CPU-heavy, safe); `copy` = H.264 passthrough with the source's probed profile/level |
 
 ### Debug Output (REQ-026)
 
@@ -98,6 +101,25 @@ no stream tokens end up in the log.
 [stream:3] [SYNC] VIDEO ready (1/2)
 [stream:3] [RTP Config] PT=96, SSRC=123456, dest=rtp://127.0.0.1:56802
 ```
+
+## Synchronisation
+
+Both tracks run as separate ffmpeg pipelines released together. Audio is
+delayed with `adelay` to compensate for the video pipeline's encoder start-up.
+The applied delay is **measured, not guessed**: ffmpeg's `time=` is the output
+timestamp, so `updatedAt - time` yields the pipeline start (independent of the
+delay we applied). Audio lag = `audioStart + delay - videoStart`; a positive lag
+reduces the delay for the next stream, a negative lag increases it (step-limited
+to 220 ms per stream, clamped to 0–1800 ms). Full-download mode uses a fixed
+mode-aware base delay (600 ms transcode, 60 ms copy) and also feeds the measured
+lag back. During playback the lag is checked every 5 s; a lag above 900 ms
+restarts the pipeline at the current position with a corrected delay.
+
+`profile-level-id` of the video producer is coupled to the pipeline: transcode
+declares Baseline 3.1, copy declares the probed source profile and locks the
+download to that format. If a copy-mode probe fails, the stream falls back to
+transcode instead of declaring a guessed profile.
+
 
 ## Tech Stack
 

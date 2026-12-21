@@ -98,22 +98,8 @@ export type SpawnFfmpegOptions = {
   videoPipelineMode?: "copy" | "transcode";
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
-  onEnd?: () => void;
-};
-
-export type SpawnFfmpegForHLSOptions = {
-  videoUrl: string;
-  audioUrl: string;
-  outputDir: string;
-  playlistName?: string;
-  segmentDuration?: number;
-  segmentCount?: number;
-  videoBitrate: string;
-  audioBitrate: string;
-  volume?: number;
-  waitForDownloadComplete?: boolean;
-  loggers: FfmpegLoggers;
-  onEnd?: () => void;
+  /** Called when the ffmpeg process exits; receives its exit code. */
+  onEnd?: (exitCode?: number | null) => void;
 };
 
 export type TempExtension = "mp4" | "m4a" | "webm" | "ts";

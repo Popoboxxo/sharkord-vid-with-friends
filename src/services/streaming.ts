@@ -14,14 +14,41 @@ import { resolveEffectiveSettings } from "../utils/settings";
 import { debugLogFormattedSettings } from "../utils/debug";
 import { resolveVoiceActions } from "../utils/voice-compat";
 import {
+  adaptiveAudioDelayMsByChannel,
   getAdaptiveAudioDelayMs,
   lastStreamModeMsByChannel,
-  adaptiveAudioDelayMsByChannel,
+  MAX_AUDIO_DELAY_MS,
+  MIN_AUDIO_DELAY_MS,
+  SYNC_RESYNC_COOLDOWN_MS,
+  SYNC_RESYNC_THRESHOLD_MS,
 } from "./streaming-state";
-import { createStreamSyncContext, markTrackReady, handleTrackEnd, collectDriftSample } from "./streaming-sync";
+import {
+  createStreamSyncContext,
+  markTrackReady,
+  handleTrackEnd,
+  collectDriftSample,
+  correctedDelayMs,
+  estimateAudioLagMs,
+} from "./streaming-sync";
 import { createMediasoupProducers, resolveVideoCodecSource } from "./streaming-setup";
 import { monitorProducers, scheduleHealthCheck } from "./monitoring";
-import { queueManager } from "../utils/plugin-state";
+
+/** Watchdog retries per channel, kept across the restarts they cause. */
+const watchdogRetriesByChannel = new Map<number, { count: number; at: number }>();
+const WATCHDOG_RETRY_RESET_MS = 120_000;
+const MAX_WATCHDOG_RETRIES = 2;
+
+const nextWatchdogRetry = (channelId: number): number => {
+  const now = Date.now();
+  const entry = watchdogRetriesByChannel.get(channelId);
+  const count = entry && now - entry.at < WATCHDOG_RETRY_RESET_MS ? entry.count + 1 : 1;
+  watchdogRetriesByChannel.set(channelId, { count, at: now });
+  return count;
+};
+
+const clearWatchdogRetries = (channelId: number): void => {
+  watchdogRetriesByChannel.delete(channelId);
+};
 
 export const startStream = async (
   ctx: PluginContext,
@@ -55,16 +82,34 @@ export const startStream = async (
     // The producer's profile-level-id must describe the bitstream actually sent:
     // the source SPS in copy mode, the libx264 baseline target in transcode mode.
     // Producers are created before ffmpeg (and thus before the temp file), so in
-    // copy mode the source input itself is probed with ffprobe.
-    const videoPipelineMode: "copy" | "transcode" = settings.videoPipelineMode;
-    const videoCodec = await resolveVideoCodecSource(item.streamUrl, videoPipelineMode, {
+    // copy mode the source input itself is probed with ffprobe. Copy mode locks
+    // the download to the probed format (ffmpeg-process.ts) so the bitstream
+    // matches the declaration.
+    let videoPipelineMode: "copy" | "transcode" = settings.videoPipelineMode;
+    let videoCodec = await resolveVideoCodecSource(item.streamUrl, videoPipelineMode, {
       log: (m) => ctx.logger.log(m),
       debug: (m) => ctx.logger.debug(m),
       error: (m) => ctx.logger.error(m),
     });
+    if (videoPipelineMode === "copy" && videoCodec.probed === false) {
+      // A guessed profile-level-id makes browsers drop the video track without
+      // an error. Re-encoding with a known declaration is the safe fallback.
+      ctx.logger.error(
+        `[stream:${channelId}] Copy mode: source profile could not be probed — falling back to transcode (Baseline 3.1)`
+      );
+      videoPipelineMode = "transcode";
+      videoCodec = { mode: "transcode", profile: "baseline", level: 31, probed: true };
+    }
 
-    const { audioTransport, videoTransport, audioProducer, videoProducer, rtpTargetHost } =
-      await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress, videoCodec);
+    const {
+      audioTransport,
+      videoTransport,
+      audioProducer,
+      videoProducer,
+      rtpTargetHost,
+      videoPayloadType,
+      audioPayloadType,
+    } = await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress, videoCodec);
 
     const volume = syncController.getVolume(channelId);
     const normalizedVolume = normalizeVolume(volume);
@@ -78,9 +123,9 @@ export const startStream = async (
       adaptiveAudioDelayMsByChannel.delete(channelId);
     }
     lastStreamModeMsByChannel.set(channelId, fullDownloadMode);
-    const audioSyncDelayMs = getAdaptiveAudioDelayMs(channelId, fullDownloadMode);
+    const audioSyncDelayMs = getAdaptiveAudioDelayMs(channelId, fullDownloadMode, videoPipelineMode);
 
-    ctx.logger.log(`[stream:${channelId}] Settings: volume=${volume}%, videoBitrate=${videoBitrate}, audioBitrate=${audioBitrate}, fullDownloadMode=${fullDownloadMode}`);
+    ctx.logger.log(`[stream:${channelId}] Settings: volume=${volume}%, videoBitrate=${videoBitrate}, audioBitrate=${audioBitrate}, fullDownloadMode=${fullDownloadMode}, videoPipelineMode=${videoPipelineMode}`);
     ctx.logger.log(`[stream:${channelId}] [SYNC] Audio delay compensation: ${audioSyncDelayMs}ms`);
     debugLogFormattedSettings(ctx, settings);
 
@@ -96,13 +141,13 @@ export const startStream = async (
       formatId: item.videoFormatId,
       rtpHost: rtpTargetHost,
       rtpPort: (videoTransport as any).tuple?.localPort,
-      payloadType: 96,
+      payloadType: videoPayloadType,
       ssrc: (videoProducer as any).rtpParameters?.encodings?.[0]?.ssrc || 1,
       bitrate: videoBitrate,
       videoPipelineMode,
-      // No plugin-side debug switch anymore: debug output goes through
-      // logger.debug, and the host decides what it keeps.
-      debugEnabled: true,
+      // Debug cache copies are opt-in; with false the downloaded temp files are
+      // deleted again (REQ-037) instead of accumulating on disk.
+      debugEnabled: false,
       waitForDownloadComplete: fullDownloadMode,
       expectedDurationSeconds: item.duration,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "VIDEO"),
@@ -116,9 +161,9 @@ export const startStream = async (
         collectDriftSample(ctx, sync);
       },
       loggers,
-      onEnd: async () => {
-        ctx.logger.log(`[stream:${channelId}] Video ffmpeg ended`);
-        await handleTrackEnd(ctx, sync, "video", streamManager, syncController);
+      onEnd: async (exitCode) => {
+        ctx.logger.log(`[stream:${channelId}] Video ffmpeg ended (code ${exitCode ?? "null"})`);
+        await handleTrackEnd(ctx, sync, "video", streamManager, syncController, exitCode);
       },
     });
 
@@ -129,12 +174,12 @@ export const startStream = async (
       formatId: item.audioFormatId,
       rtpHost: rtpTargetHost,
       rtpPort: (audioTransport as any).tuple?.localPort,
-      payloadType: 111,
+      payloadType: audioPayloadType,
       ssrc: (audioProducer as any).rtpParameters?.encodings?.[0]?.ssrc || 1,
       bitrate: audioBitrate,
       volume: normalizedVolume,
       syncDelayMs: audioSyncDelayMs,
-      debugEnabled: true,
+      debugEnabled: false,
       waitForDownloadComplete: fullDownloadMode,
       expectedDurationSeconds: item.duration,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "AUDIO"),
@@ -146,9 +191,9 @@ export const startStream = async (
         collectDriftSample(ctx, sync);
       },
       loggers,
-      onEnd: async () => {
-        ctx.logger.log(`[stream:${channelId}] Audio ffmpeg ended`);
-        await handleTrackEnd(ctx, sync, "audio", streamManager, syncController);
+      onEnd: async (exitCode) => {
+        ctx.logger.log(`[stream:${channelId}] Audio ffmpeg ended (code ${exitCode ?? "null"})`);
+        await handleTrackEnd(ctx, sync, "audio", streamManager, syncController, exitCode);
       },
     });
 
@@ -196,33 +241,72 @@ export const startStream = async (
     });
 
     {
+      let lastResyncAt = 0;
+      let resyncing = false;
       const avTimer = setInterval(() => {
         if (!streamManager.isActive(channelId)) { clearInterval(avTimer); return; }
-        const vPts = ffmpegVideoProc.getLastPtsSeconds();
-        const aPts = ffmpegAudioProc.getLastPtsSeconds();
-        if (vPts === 0 && aPts === 0) return;
-        const driftMs = Math.round((aPts - vPts) * 1000);
-        if (Math.abs(driftMs) > 40) {
-          ctx.logger.error(`[stream:${channelId}] [av-sync] WARNING: AV drift ${driftMs}ms`);
+        const lagMs = estimateAudioLagMs(sync);
+        if (lagMs === null) return;
+        if (Math.abs(lagMs) > 40) {
+          ctx.logger.error(`[stream:${channelId}] [av-sync] WARNING: audio lag ${lagMs}ms`);
         } else {
-          ctx.logger.debug(`[stream:${channelId}] [av-sync] drift=${driftMs}ms`);
+          ctx.logger.debug(`[stream:${channelId}] [av-sync] lag=${lagMs}ms`);
+        }
+
+        // Live correction: the delay is baked into the audio filter at start,
+        // so a large lag can only be fixed by restarting the pipeline at the
+        // current position with a corrected delay.
+        const position = syncController.getPosition(channelId);
+        if (
+          !resyncing &&
+          !syncController.isPaused(channelId) &&
+          position > 1 &&
+          Math.abs(lagMs) >= SYNC_RESYNC_THRESHOLD_MS &&
+          Date.now() - lastResyncAt >= SYNC_RESYNC_COOLDOWN_MS
+        ) {
+          resyncing = true;
+          lastResyncAt = Date.now();
+          const target = Math.max(
+            MIN_AUDIO_DELAY_MS,
+            Math.min(MAX_AUDIO_DELAY_MS, Math.round(audioSyncDelayMs - lagMs))
+          );
+          adaptiveAudioDelayMsByChannel.set(channelId, target);
+          ctx.logger.error(
+            `[stream:${channelId}] [av-sync] Lag ${lagMs}ms exceeds ${SYNC_RESYNC_THRESHOLD_MS}ms — resyncing at ${Math.round(position)}s with delay ${target}ms`
+          );
+          void syncController.restartAt(channelId, position).catch((err: unknown) => {
+            ctx.logger.error(`[stream:${channelId}] [av-sync] Resync failed:`, err);
+          });
         }
       }, 5000);
+      // Stop the timer when the pipeline is torn down, not on the next tick.
+      streamManager.addCleanupHook(channelId, () => clearInterval(avTimer));
     }
 
     streamManager.startWatchdog(channelId, {
-      expectedDurationSeconds: item.duration ?? 0,
+      expectedDurationSeconds: Math.max(0, (item.duration ?? 0) - startOffsetSeconds),
       loggers,
       onPrematureExit: async (retryCount) => {
-        ctx.logger.error(`[stream:${channelId}] [watchdog] Premature exit — retry ${retryCount}`);
+        const attempt = nextWatchdogRetry(channelId);
+        if (attempt > MAX_WATCHDOG_RETRIES) {
+          ctx.logger.error(`[stream:${channelId}] [watchdog] FATAL: stream died after ${MAX_WATCHDOG_RETRIES} retries`);
+          clearWatchdogRetries(channelId);
+          streamManager.cleanup(channelId);
+          try { await syncController.skip(channelId); } catch (e) { /* */ }
+          return;
+        }
+        const resumeAt = Math.max(0, syncController.getPosition(channelId));
+        ctx.logger.error(`[stream:${channelId}] [watchdog] Premature exit — retry ${attempt}/${MAX_WATCHDOG_RETRIES} (was retryCount=${retryCount}) at ${Math.round(resumeAt)}s`);
         streamManager.cleanup(channelId);
-        try { await syncController.play(channelId); } catch (e) { /* */ }
+        try {
+          await syncController.restartAt(channelId, resumeAt);
+        } catch (e) { /* */ }
       },
       onFatalExit: () => {
         ctx.logger.error(`[stream:${channelId}] [watchdog] FATAL: stream died after max retries`);
-        queueManager.skip(channelId);
+        clearWatchdogRetries(channelId);
         streamManager.cleanup(channelId);
-        syncController.setPlaying(channelId, false);
+        void syncController.skip(channelId).catch(() => { /* */ });
       },
     });
 
@@ -240,7 +324,10 @@ export const startStream = async (
     const msg = error instanceof Error ? error.message : String(error);
     ctx.logger.error(`[startStream] FATAL ERROR for channel ${channelId}:`, msg);
     streamManager.cleanup(channelId);
-    syncController.stop(channelId);
+    syncController.setPlaying(channelId, false);
+    syncController.setHostUserId(channelId, null);
     throw new Error(`Stream startup failed: ${msg}`);
   }
 };
+
+export { clearWatchdogRetries };

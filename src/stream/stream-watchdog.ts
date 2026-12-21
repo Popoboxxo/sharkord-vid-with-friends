@@ -59,11 +59,14 @@ export class StreamWatchdog {
       const elapsedMs = Date.now() - startTimeMs;
       const elapsedSeconds = elapsedMs / 1000;
       const normalEndWindowSeconds = 10;
+      // Unknown duration (yt-dlp gave none) or a stream that started at a seek
+      // target cannot be matched against the full length: a clean exit is a
+      // normal end. The watchdog is given the remaining duration after a seek.
       const isNormalEnd =
         (videoExitCode === 0 || videoExitCode === null) &&
         (audioExitCode === 0 || audioExitCode === null) &&
-        expectedDurationSeconds > 0 &&
-        Math.abs(elapsedSeconds - expectedDurationSeconds) <= normalEndWindowSeconds;
+        (expectedDurationSeconds <= 0 ||
+          Math.abs(elapsedSeconds - expectedDurationSeconds) <= normalEndWindowSeconds);
 
       if (isNormalEnd) {
         loggers.log("[watchdog] Normal end detected — elapsed=", `${Math.round(elapsedSeconds)}s`, "expected=", `${expectedDurationSeconds}s`);

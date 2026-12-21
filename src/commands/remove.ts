@@ -5,6 +5,8 @@
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { QueueManager } from "../queue/queue-manager";
+import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 
 type PluginContextLike = {
   commands: {
@@ -19,7 +21,8 @@ type PluginContextLike = {
 
 export const registerRemoveCommand = (
   ctx: PluginContextLike,
-  queueManager: QueueManager
+  queueManager: QueueManager,
+  syncController?: SyncController
 ): void => {
   ctx.commands.register<{ position: number }>({
     name: "vid-remove",
@@ -36,6 +39,17 @@ export const registerRemoveCommand = (
       const channelId = invoker.currentVoiceChannelId;
       if (!channelId) {
         throw new Error("You must be in a voice channel to remove videos.");
+      }
+
+      if (syncController) {
+        const hostError = hostOnlyError(syncController, invoker, channelId);
+        if (hostError) return hostError;
+        // Removing the item that is playing right now must stop it, not leave
+        // the stream running with a queue entry that no longer exists.
+        if (args.position === 1 && syncController.isPlaying(channelId)) {
+          await syncController.skip(channelId);
+          return "Removed the current video and moved on.";
+        }
       }
 
       const removed = queueManager.remove(channelId, args.position);

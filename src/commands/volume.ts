@@ -5,6 +5,7 @@
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 
 type PluginContextLike = {
   commands: {
@@ -37,6 +38,9 @@ export const registerVolumeCommand = (
       if (!channelId) {
         throw new Error("You must be in a voice channel to set volume.");
       }
+
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
 
       if (args.level < 0 || args.level > 100) {
         throw new Error("Volume must be between 0 and 100.");

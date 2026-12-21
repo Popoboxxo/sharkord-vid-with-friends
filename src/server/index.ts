@@ -98,6 +98,7 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
 
       switch (op) {
         case "pause":
+          if (!syncController.isPlaying(ch)) return { error: "not_playing" };
           streamManager.pauseChannelStream(ch);
           syncController.setPaused(ch, true);
           break;

@@ -39,7 +39,11 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const waitForFullDownload = waitForDownloadComplete ?? shouldWaitForDownloadComplete(streamType);
   const progressiveMode = !waitForFullDownload;
-  const useLockedFormatId = shouldUseLockedFormatId(waitForFullDownload);
+  // Copy mode must download the exact format that was probed for its
+  // profile-level-id; an adaptive selector may pick another profile and make
+  // the producer declaration wrong.
+  const useLockedFormatId = shouldUseLockedFormatId(waitForFullDownload)
+    || (streamType === "video" && videoPipelineMode === "copy");
   const preferredFormatId = useLockedFormatId ? formatId : undefined;
   const useDirectVideoInput = false;
 
@@ -92,7 +96,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     throw new Error(`${tag}: missing ffmpeg input`);
   }
 
-  const fullDownloadModePassed = !useDirectVideoInput ? true : waitForFullDownload;
+  const fullDownloadModePassed = waitForFullDownload;
   const videoArgsOptions = {
     inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,

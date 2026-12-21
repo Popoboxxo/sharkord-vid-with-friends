@@ -96,7 +96,7 @@ describe("streaming-setup", () => {
       // A path that does not exist: transcode must not even try to probe.
       const source = await resolveVideoCodecSource("/nonexistent/video.ts", "transcode");
 
-      expect(source).toEqual({ mode: "transcode", profile: "baseline", level: 31 });
+      expect(source).toEqual({ mode: "transcode", profile: "baseline", level: 31, probed: true });
     });
 
     it("[REQ-002] copy mode without a probeable input falls back to High 4.0 and logs a warning", async () => {

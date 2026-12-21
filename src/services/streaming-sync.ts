@@ -12,6 +12,7 @@ import {
   adaptiveAudioDelayMsByChannel,
   computeTrimmedAverageMs,
   DRIFT_ADAPT_GAIN,
+  DRIFT_ADAPT_MIN_MS,
   DRIFT_PAIR_MAX_AGE_MS,
   DRIFT_SAMPLE_MIN_COUNT,
   DRIFT_ADAPT_WINDOW_SECONDS,
@@ -29,6 +30,8 @@ export type StreamSyncContext = {
   syncStartReleased: boolean;
   videoEnded: boolean;
   audioEnded: boolean;
+  videoExitCode: number | null | undefined;
+  audioExitCode: number | null | undefined;
   streamEndHandled: boolean;
   audioProgressSeconds: number | null;
   videoProgressSeconds: number | null;
@@ -55,6 +58,8 @@ export function createStreamSyncContext(
     syncStartReleased: false,
     videoEnded: false,
     audioEnded: false,
+    videoExitCode: undefined,
+    audioExitCode: undefined,
     streamEndHandled: false,
     audioProgressSeconds: null,
     videoProgressSeconds: null,
@@ -68,8 +73,56 @@ export function createStreamSyncContext(
   };
 }
 
+/**
+ * Wall-clock moment (epoch ms) at which a pipeline emitted content second 0.
+ *
+ * ffmpeg's `time=` is the *output* timestamp: an `adelay` shifts `time=` and
+ * the wall clock by the same amount, so `updatedAt - progress*1000` is the
+ * pipeline start and is therefore independent of the delay we applied. That
+ * property is what makes this estimator usable for controlling the delay —
+ * reading `time=` directly fed the applied delay back into the measurement and
+ * ratcheted audio further behind on every stream.
+ */
+export const estimatePipelineStartMs = (
+  progressSeconds: number | null,
+  updatedAtMs: number | null
+): number | null => {
+  if (progressSeconds === null || updatedAtMs === null) return null;
+  if (!Number.isFinite(progressSeconds) || !Number.isFinite(updatedAtMs)) return null;
+  return updatedAtMs - progressSeconds * 1000;
+};
+
+/**
+ * Audio lag in milliseconds relative to video, as the consumer sees it.
+ *
+ * Positive: audio content reaches the consumer later than video (audio lags,
+ * the delay has to shrink). Negative: audio leads (the delay has to grow).
+ */
+export const estimateAudioLagMs = (sync: StreamSyncContext): number | null => {
+  const audioStart = estimatePipelineStartMs(sync.audioProgressSeconds, sync.audioProgressUpdatedAtMs);
+  const videoStart = estimatePipelineStartMs(sync.videoProgressSeconds, sync.videoProgressUpdatedAtMs);
+  if (audioStart === null || videoStart === null) return null;
+  // The audio output is shifted by the adelay we asked for; adding it back
+  // gives the moment audio content 0 actually reaches the consumer.
+  return Math.round(audioStart + sync.audioSyncDelayMs - videoStart);
+};
+
+/**
+ * Turn a measured audio lag into the delay the next stream should use.
+ * Lag positive (audio late) => smaller delay; lag negative (audio early) =>
+ * larger delay. Step-limited so one noisy sample cannot swing the delay.
+ */
+export const correctedDelayMs = (currentDelayMs: number, lagMs: number): number => {
+  const target = Math.round(currentDelayMs - lagMs * DRIFT_ADAPT_GAIN);
+  const stepLimited = Math.max(
+    currentDelayMs - MAX_DELAY_STEP_PER_STREAM_MS,
+    Math.min(currentDelayMs + MAX_DELAY_STEP_PER_STREAM_MS, target)
+  );
+  return Math.max(MIN_AUDIO_DELAY_MS, Math.min(MAX_AUDIO_DELAY_MS, stepLimited));
+};
+
 export const collectDriftSample = (ctx: PluginContext, sync: StreamSyncContext): void => {
-  if (sync.fullDownloadMode || sync.driftAdapted) return;
+  if (sync.driftAdapted) return;
   if (sync.audioProgressSeconds === null || sync.videoProgressSeconds === null) return;
   if (sync.audioProgressUpdatedAtMs === null || sync.videoProgressUpdatedAtMs === null) return;
 
@@ -83,24 +136,23 @@ export const collectDriftSample = (ctx: PluginContext, sync: StreamSyncContext):
   if (sampleSecond <= sync.lastDriftSampleSecond) return;
   sync.lastDriftSampleSecond = sampleSecond;
 
-  const driftMs = Math.round((sync.audioProgressSeconds - sync.videoProgressSeconds) * 1000);
-  if (Math.abs(driftMs) > 2000) return;
-  sync.driftSamplesMs.push(driftMs);
+  const lagMs = estimateAudioLagMs(sync);
+  if (lagMs === null || Math.abs(lagMs) > 2000) return;
+  sync.driftSamplesMs.push(lagMs);
 
   if (sync.driftSamplesMs.length >= DRIFT_SAMPLE_MIN_COUNT) {
-    const avgDriftMs = computeTrimmedAverageMs(sync.driftSamplesMs);
-    const currentDelay = sync.audioSyncDelayMs;
-    const targetDelay = Math.round(currentDelay + avgDriftMs * DRIFT_ADAPT_GAIN);
-    const stepLimitedDelay = Math.max(
-      currentDelay - MAX_DELAY_STEP_PER_STREAM_MS,
-      Math.min(currentDelay + MAX_DELAY_STEP_PER_STREAM_MS, targetDelay)
-    );
-    const adaptedDelay = Math.max(MIN_AUDIO_DELAY_MS, Math.min(MAX_AUDIO_DELAY_MS, stepLimitedDelay));
-
-    adaptiveAudioDelayMsByChannel.set(sync.channelId, adaptedDelay);
+    const avgLagMs = computeTrimmedAverageMs(sync.driftSamplesMs);
     sync.driftAdapted = true;
+    if (Math.abs(avgLagMs) < DRIFT_ADAPT_MIN_MS) {
+      ctx.logger.debug(
+        `[stream:${sync.channelId}] [SYNC] Audio lag avg=${Math.round(avgLagMs)}ms over ${sync.driftSamplesMs.length} samples — within tolerance, delay stays ${sync.audioSyncDelayMs}ms`
+      );
+      return;
+    }
+    const adaptedDelay = correctedDelayMs(sync.audioSyncDelayMs, avgLagMs);
+    adaptiveAudioDelayMsByChannel.set(sync.channelId, adaptedDelay);
     ctx.logger.debug(
-      `[stream:${sync.channelId}] [SYNC] Dynamic drift avg=${Math.round(avgDriftMs)}ms over ${sync.driftSamplesMs.length} samples; delay ${currentDelay}ms -> ${adaptedDelay}ms (target=${targetDelay}ms)`
+      `[stream:${sync.channelId}] [SYNC] Audio lag avg=${Math.round(avgLagMs)}ms over ${sync.driftSamplesMs.length} samples; delay ${sync.audioSyncDelayMs}ms -> ${adaptedDelay}ms for the next stream`
     );
   }
 };
@@ -115,39 +167,47 @@ export const markTrackReady = (ctx: PluginContext, sync: StreamSyncContext, trac
   }
 };
 
+/** Exit codes that mean "stopped on purpose" or "normal end". */
+const isCleanExit = (code: number | null | undefined): boolean => {
+  if (code === undefined || code === null) return true;
+  return code === 0 || code === 137 || code === 143 || code === 255;
+};
+
 export const handleTrackEnd = async (
   ctx: PluginContext,
   sync: StreamSyncContext,
   endedTrack: "video" | "audio",
   streamManager: StreamManager,
-  syncController: SyncController
+  syncController: SyncController,
+  exitCode?: number | null
 ): Promise<void> => {
   if (endedTrack === "video") {
     sync.videoEnded = true;
+    sync.videoExitCode = exitCode;
   } else {
     sync.audioEnded = true;
+    sync.audioExitCode = exitCode;
   }
 
   if (sync.streamEndHandled) return;
   sync.streamEndHandled = true;
 
-  if (!sync.fullDownloadMode && !sync.driftAdapted && sync.driftSamplesMs.length > 0) {
-    const avgDriftMs = computeTrimmedAverageMs(sync.driftSamplesMs);
-    const targetDelay = Math.round(sync.audioSyncDelayMs + avgDriftMs * DRIFT_ADAPT_GAIN);
-    const stepLimitedDelay = Math.max(
-      sync.audioSyncDelayMs - MAX_DELAY_STEP_PER_STREAM_MS,
-      Math.min(sync.audioSyncDelayMs + MAX_DELAY_STEP_PER_STREAM_MS, targetDelay)
-    );
-    const adaptedDelay = Math.max(MIN_AUDIO_DELAY_MS, Math.min(MAX_AUDIO_DELAY_MS, stepLimitedDelay));
-    adaptiveAudioDelayMsByChannel.set(sync.channelId, adaptedDelay);
-    ctx.logger.debug(
-      `[stream:${sync.channelId}] [SYNC] Final drift avg=${Math.round(avgDriftMs)}ms over ${sync.driftSamplesMs.length} samples; delay ${sync.audioSyncDelayMs}ms -> ${adaptedDelay}ms (target=${targetDelay}ms)`
-    );
+  if (!sync.driftAdapted && sync.driftSamplesMs.length > 0) {
+    const avgLagMs = computeTrimmedAverageMs(sync.driftSamplesMs);
+    if (Math.abs(avgLagMs) >= DRIFT_ADAPT_MIN_MS) {
+      const adaptedDelay = correctedDelayMs(sync.audioSyncDelayMs, avgLagMs);
+      adaptiveAudioDelayMsByChannel.set(sync.channelId, adaptedDelay);
+      ctx.logger.debug(
+        `[stream:${sync.channelId}] [SYNC] Final audio lag avg=${Math.round(avgLagMs)}ms over ${sync.driftSamplesMs.length} samples; delay ${sync.audioSyncDelayMs}ms -> ${adaptedDelay}ms`
+      );
+    }
   }
 
   if (endedTrack === "video" && !sync.audioEnded) {
     ctx.logger.error(`[stream:${sync.channelId}] Video ended before audio; forcing synchronized stop to avoid freeze/desync.`);
   }
+
+  const crashed = !isCleanExit(exitCode);
 
   try {
     if (!sync.videoEnded) sync.ffmpegVideoProcRef?.kill();
@@ -158,6 +218,16 @@ export const handleTrackEnd = async (
 
   if (!sync.videoEnded || !sync.audioEnded) {
     await new Promise<void>((resolve) => setTimeout(resolve, 200));
+  }
+
+  if (crashed) {
+    // A crash is not a finished video: the watchdog retries the item at the
+    // current position. Auto-advancing here would skip a video the viewer
+    // never saw the end of.
+    ctx.logger.error(
+      `[stream:${sync.channelId}] Track crashed (${endedTrack} exit ${exitCode}); leaving retry to the watchdog`
+    );
+    return;
   }
 
   ctx.logger.log(`[stream:${sync.channelId}] Track ended (${endedTrack}), checking auto-advance`);

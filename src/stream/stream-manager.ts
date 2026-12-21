@@ -49,6 +49,14 @@ export class StreamManager {
     return this.activeStreams.get(channelId);
   }
 
+  /** Register a hook that runs when the channel's stream is torn down. */
+  addCleanupHook(channelId: number, hook: () => void): void {
+    const resources = this.activeStreams.get(channelId);
+    if (!resources) return;
+    if (!resources.cleanupHooks) resources.cleanupHooks = [];
+    resources.cleanupHooks.push(hook);
+  }
+
   /** Pause active RTP stream for a channel (REQ-013). */
   pauseChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
@@ -225,6 +233,9 @@ export class StreamManager {
 
     const resources = this.activeStreams.get(channelId);
     if (resources) {
+      for (const hook of resources.cleanupHooks ?? []) {
+        try { hook(); } catch { /* */ }
+      }
       resources.videoProcess?.kill();
       resources.audioProcess?.kill();
 

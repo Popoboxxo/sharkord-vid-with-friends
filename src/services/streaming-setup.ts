@@ -15,6 +15,9 @@ import { VIDEO_CODEC_PARAMS } from "../utils/constants";
 /** Default PT for H.264 when the router offers no H.264 entry at all. */
 const VIDEO_FALLBACK_PAYLOAD_TYPE = 96;
 
+/** Payload type for the Opus producer (matches ffmpeg's -payload_type). */
+const AUDIO_CODEC_PAYLOAD_TYPE = 111;
+
 type RouterCodecLike = {
   mimeType?: string;
   preferredPayloadType?: number;
@@ -73,7 +76,7 @@ export const resolveVideoCodecSource = async (
   } = {}
 ): Promise<VideoCodecSource> => {
   if (mode === "transcode") {
-    return { mode, profile: "baseline", level: 31 };
+    return { mode, profile: "baseline", level: 31, probed: true };
   }
 
   const probed = tempFilePath ? await probeVideoProfile(tempFilePath, loggers) : null;
@@ -83,7 +86,7 @@ export const resolveVideoCodecSource = async (
         tempFilePath ? path.basename(tempFilePath) : "input"
       }; declaring fallback profile-level-id ${profileLevelId(undefined, undefined)}`
     );
-    return { mode, profile: "high", level: 40 };
+    return { mode, profile: "high", level: 40, probed: false };
   }
 
   const declared = profileLevelId(probed.profile, probed.level);
@@ -92,7 +95,7 @@ export const resolveVideoCodecSource = async (
       probed.level ?? "?"
     } → profile-level-id ${declared}`
   );
-  return { mode, profile: probed.profile, level: probed.level };
+  return { mode, profile: probed.profile, level: probed.level, probed: true };
 };
 
 /** Build the full H.264 codec parameters for the video producer. */
@@ -122,6 +125,10 @@ export async function createMediasoupProducers(
   videoProducer: unknown;
   rtpTargetHost: string;
   videoProfileLevelId: string;
+  /** Payload type the router expects for video — ffmpeg must send this one. */
+  videoPayloadType: number;
+  /** Payload type the router expects for audio. */
+  audioPayloadType: number;
 }> {
   const transportOptions = {
     listenIp: { ip, announcedIp: announcedAddress },
@@ -143,13 +150,14 @@ export async function createMediasoupProducers(
     warn: (...m) => ctx.logger.error(...m),
   });
 
+  const audioPayloadType = AUDIO_CODEC_PAYLOAD_TYPE;
   const audioProducer = await audioTransport.produce({
     kind: "audio",
     rtpParameters: {
       codecs: [
         {
           mimeType: "audio/opus",
-          payloadType: 111,
+          payloadType: audioPayloadType,
           clockRate: 48000,
           channels: 2,
           parameters: {
@@ -198,5 +206,7 @@ export async function createMediasoupProducers(
     videoProducer,
     rtpTargetHost,
     videoProfileLevelId: videoParams["profile-level-id"],
+    videoPayloadType,
+    audioPayloadType,
   };
 }

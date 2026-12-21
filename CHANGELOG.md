@@ -4,6 +4,53 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Short videos failed to start**: the progressive buffer wait demanded 10 MB
+  (video) / 100 KB (audio) and ignored a finished download, so clips below the
+  threshold timed out after 30 s. A finished download now counts as ready.
+- **"Progressive" waited for the full download**: the 120 s wait-for-complete
+  block was removed; ffmpeg starts on the initial buffer and reads the growing
+  file while yt-dlp keeps downloading.
+- **Mode flags ignored the setting**: `fullDownloadModePassed` was hardcoded to
+  `true`, so progressive streams used full-download flags and never
+  `-max_muxing_queue_size`. It now follows the setting.
+- **Audio lag measurement fed its own correction back**: `time=` is the output
+  timestamp, so `adelay` shifted the measured "drift" and the adaptive delay
+  ratcheted upwards to the 1.8 s cap over consecutive videos. Lag is now
+  derived from the delay-neutral pipeline start (`updatedAt - time`), corrected
+  with the right sign, only adapted above 40 ms, and measured over the whole
+  stream instead of the first 25 s. Full-download mode also adapts and uses a
+  mode-aware base delay (600 ms transcode, 60 ms copy).
+- **Live re-sync**: a lag above 900 ms during playback restarts the pipeline at
+  the current position with a corrected delay (30 s cooldown).
+- **Video payload type mismatch**: ffmpeg sent hardcoded PT 96 while the
+  producer used the router's H.264 payload type; the negotiated PT is now passed
+  through.
+- **Copy mode codec probe**: the download is locked to the probed format and a
+  failed probe falls back to transcode instead of declaring High 4.0.
+- **Crash vs. end of video**: a non-clean ffmpeg exit no longer auto-advances;
+  the watchdog retries at the current position (not from 0) and the fatal path
+  skips to the next item instead of stopping silently.
+- **Watchdog normal-end detection**: unknown duration and seeked streams no
+  longer look like premature exits (remaining duration is passed).
+- **Queue was unreachable**: `/vid-watch` while playing now queues the item
+  (REQ-004); the host stays whoever started playback.
+- **End of playback leaked resources**: skipping the last item or reaching the
+  end of the queue now tears the pipeline down (producers, transports, stream
+  tile, per-stream timers).
+- **Removing the current item** skips to the next video instead of leaving the
+  old stream running.
+- **Host-only controls in slash commands**: `/vid-pause`, `/vid-resume`,
+  `/vid-skip`, `/vid-stop`, `/vid-volume` and `/vid-remove` enforce the same
+  host rule as the UI.
+- **Settings**: `defaultVolume` is applied to new channels; the dead `syncMode`
+  ("client") setting was removed; a failed start no longer clears the queue.
+- **Disk growth**: temp files are cleaned up again (no unconditional debug
+  copies); `debugEnabled` is no longer hardcoded to `true`.
+- Removed dead HLS code (`ffmpeg-hls.ts`, `hls-server.ts`) and unused
+  `monitorProcess*` helpers.
+
 ### Changed
 
 - Logging now uses the Sharkord SDK-2 logger namespace (`ctx.logger.log`,

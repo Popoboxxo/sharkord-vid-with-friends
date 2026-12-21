@@ -103,15 +103,18 @@ describe("Commands", () => {
       ).rejects.toThrow();
     });
 
-    it("[REQ-035] should reject starting a second video when one is already active", async () => {
+    it("[REQ-004] should queue a second request while a video is active instead of rejecting it", async () => {
       registerPlayCommand(ctx as never, queueManager, syncController);
       syncController.setPlaying(channelId, true);
+      syncController.setHostUserId(channelId, 7);
 
       const invoker = makeInvoker();
       const result = await ctx.commands.execute("vid-watch", invoker, { query: "test" });
 
-      expect(String(result)).toContain("already playing");
-      expect(queueManager.getState(channelId).size).toBe(0);
+      expect(String(result)).toContain("queue");
+      // The running playback and its host stay untouched.
+      expect(syncController.getHostUserId(channelId)).toBe(7);
+      expect(syncController.isPlaying(channelId)).toBe(true);
     });
   });
 

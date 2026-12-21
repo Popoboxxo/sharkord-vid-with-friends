@@ -16,7 +16,7 @@ export function launchFfmpegStream(options: {
   onProgressTimeSeconds?: (seconds: number) => void;
   expectedDurationSeconds?: number;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
-  onEnd?: () => void;
+  onEnd?: (exitCode?: number | null) => void;
   cleanup: () => void;
   ytDlpProc: ReturnType<typeof Bun.spawn> | null;
 }): SpawnedProcess {
@@ -184,7 +184,7 @@ export function launchFfmpegStream(options: {
       loggers.error(`[${tag}]`, `[FFmpeg] ✗ Exited with error code ${exitCode}`);
     }
 
-    onEnd?.();
+    onEnd?.(exitCode);
   });
 
   return {
