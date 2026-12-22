@@ -73,6 +73,18 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | **Full Download Mode** | Boolean | `false` | If enabled, wait for full video download before playback; if disabled, play during download |
 | **Video Pipeline** | Select | `transcode` | `transcode` re-encodes (libx264 Baseline, works everywhere); `copy` passes the source bitstream through (cheapest CPU, the source profile must be playable) |
 | **Low Latency** | Boolean | `false` | Transcode only: force a 1 s keyframe grid so viewer HLS segments really are 1 s. Does nothing in copy mode (see below) |
+| **Show Player Stats** | Boolean | `true` | Show the status line inside the player card |
+| **Vote Duration** | Number | `60` | Seconds a /vid-vote stays open |
+| **Talk Pause Seconds** | Number | `5` | Auto-resume delay after a /vid-talk pause |
+| **YouTube Cookies** | Secret | empty | Netscape export or Cookie header (`name=value; ...`) for YouTube playback |
+| **GitHub Token** | Secret | empty | Token for /vid-bugreport (fine-grained `Issues` write is enough) |
+| **ffmpeg Path** | String | empty | Optional ffmpeg override; empty = plugin `bin/ffmpeg`, then `FFMPEG_PATH`, then PATH |
+| **Download Timeout (min)** | Number | `10` | Timeout per download in /vid-install-deps (1-60, else 10) |
+| **Dependency Install Gate** | String | empty | Safety gate for /vid-install-deps: exactly `install` (auto-cleared on success) |
+| **ffmpeg Download URL** | String | platform default | Pinned raw ffmpeg-static b6.1.1 asset |
+| **ffmpeg SHA-256** | String | platform default | Expected SHA-256; nothing is written on mismatch |
+| **yt-dlp Download URL** | String | platform default | Pinned yt-dlp 2026.12.12 raw asset |
+| **yt-dlp SHA-256** | String | platform default | Expected SHA-256; nothing is written on mismatch |
 
 ### Viewer latency: copy mode is bounded by the source GOP
 

@@ -31,7 +31,7 @@ allgemeiner Sharkord-Plugin-Standard; Aenderungen nur in allen drei Repos zusamm
 ## 5. Dependency-Schema (ffmpeg / yt-dlp / ffprobe)
 - Settings in jedem Plugin: `dependencyInstall` (Freigabe: exakt `install`, danach automatisch geleert),
   `ffmpegDownloadUrl`, `ffmpegDownloadSha256` (gepinnte Raw-Assets der Server-Plattform), `ffmpegPath` (Override),
-  `ffmpegTimeoutMin` (1-60, Default 10).
+  `ffmpegTimeoutMin` (1-60, Default 10); Plugins mit ffprobe zusaetzlich `ffprobeDownloadUrl`, `ffprobeDownloadSha256`.
 - Befehl: `/<plugin>-install-deps` (Admin, ephemeral). Download nur bei gesetztem Gate; Pruefungen:
   HTTPS, 64-Hex-SHA-256, Groessengrenze, `-version`-Testlauf; atomar Temp+`rename`, Modus 0755; Mismatch schreibt nichts.
 - Ziel: `<pluginData>/bin/<binary>`; Lookup-Reihenfolge Setting/Env -> `bin` -> PATH.
