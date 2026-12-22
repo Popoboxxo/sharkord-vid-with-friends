@@ -35,8 +35,6 @@ import {
   logSettingsSnapshot,
   resolveEffectiveSettings,
   getSettingValue,
-  toSettingsSnapshot,
-  diffSettingsSnapshot,
   extractRuntimeSettingOverrides,
 } from "./utils/settings";
 import {
@@ -50,14 +48,15 @@ import {
   coWatching,
 } from "./utils/plugin-state";
 import { handleVoiceRuntimeClosed } from "./handlers/voice-runtime";
-import { startStream } from "./services/streaming";
+import { startStream, cancelPendingStart } from "./services/streaming";
+import { extractYouTubeId } from "./stream/ffmpeg-utils";
+import { downloadCacheKey, hasCompletedDownload, sweepDownloadCache, clearDownloadCache } from "./stream/download-cache";
 import { CoWatching } from "./usecases/co-watching";
 import { defaultResolve } from "./usecases/playback";
 import { resolvePluginStorage } from "./usecases/storage";
 import { DEFAULT_TALK_SECONDS } from "./usecases/talk-timer";
 import { videoKeyFor } from "./usecases/video-key";
 
-let settingsWatcher: ReturnType<typeof setInterval> | null = null;
 let stopCoWatchingRunner: (() => void) | null = null;
 let unsubscribeProgress: (() => void) | null = null;
 let unsubscribeCheckpoint: (() => void) | null = null;
@@ -84,6 +83,27 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     void sc.restartAt(channelId, positionSeconds).catch((err: unknown) => {
       ctx.logger.error(`[seek] Failed to restart stream at ${positionSeconds}s:`, err);
     });
+  });
+  // Real end of playback (queue exhausted / skipped last item) tears the
+  // pipeline down; the controller only tracks state.
+  sc.setStopHandler((channelId) => {
+    cancelPendingStart(channelId);
+    sm.cleanup(channelId);
+    sweepDownloadCache();
+  });
+  // A live volume change restarts the pipeline; only do that when the item's
+  // download is cached (instant restart), otherwise it applies next video.
+  sc.setRestartCheapCheck((channelId) => {
+    const current = qm.getCurrent(channelId);
+    if (!current) return false;
+    const settings = resolveEffectiveSettings(ctx);
+    const videoId = extractYouTubeId(current.youtubeUrl || "");
+    const videoFormat = settings.fullDownloadMode || settings.videoPipelineMode === "copy"
+      ? current.videoFormatId
+      : undefined;
+    const audioFormat = settings.fullDownloadMode ? current.audioFormatId : undefined;
+    return hasCompletedDownload(downloadCacheKey("video", videoId, videoFormat))
+      && hasCompletedDownload(downloadCacheKey("audio", videoId, audioFormat));
   });
 
   setQueueManager(qm);
@@ -112,17 +132,6 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       type: "number",
       description: "Volume in percent that a newly started video begins with (0-100). Every viewer can change it for themselves afterwards with /vid-volume.",
       defaultValue: DEFAULT_SETTINGS.DEFAULT_VOLUME,
-    },
-    {
-      key: "syncMode",
-      name: "Synchronisierungs-Modus",
-      type: "enum",
-      description: 'How playback is kept in sync. "Server-Streaming" sends one encoded stream to everyone. "Client-Sync" lets each viewer follow the timeline with their own player - smoother on weak connections, but every viewer loads the source itself.',
-      defaultValue: DEFAULT_SETTINGS.SYNC_MODE,
-      options: [
-        { value: "server", label: "Server-Streaming (Standard)" },
-        { value: "client", label: "Client-Sync (Hybrid/YouTube Player)" },
-      ],
     },
     {
       key: "fullDownloadMode",
@@ -187,6 +196,9 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ] as const);
 
   setSettingsAccessor({ get: (key) => registeredSettings.get(key as never) });
+  // REQ-018-C: the configured default volume applies to channels that have not
+  // set an explicit volume yet.
+  sc.setDefaultVolume(resolveEffectiveSettings(ctx).defaultVolume);
 
   // ---- Co-watching: schedule, resume positions, votes, markers, talk pause ----
   // Persistence goes through the host's plugin storage, so a scheduled film
@@ -274,7 +286,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   registerPlayCommand(ctx, qm, sc, cowatch.resume);
   registerQueueCommand(ctx, qm);
   registerSkipCommand(ctx, sc, sm, cowatch.attribution, userName);
-  registerRemoveCommand(ctx, qm);
+  registerRemoveCommand(ctx, qm, sc);
   registerStopCommand(ctx, sc, sm);
   registerNowPlayingCommand(ctx, qm);
   registerHistoryCommand(ctx, qm);
@@ -309,17 +321,12 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ctx.events.on("setting:set", (payload) => {
     const overrides = extractRuntimeSettingOverrides(payload);
     setRuntimeSettingsOverrides({ ...runtimeSettingsOverrides, ...overrides });
+    sc.setDefaultVolume(resolveEffectiveSettings(ctx).defaultVolume);
     previousSettingsSnapshot = logSettingsSnapshot(ctx, "setting:set", payload, previousSettingsSnapshot);
   });
 
-  if (settingsWatcher) { clearInterval(settingsWatcher); settingsWatcher = null; }
-  settingsWatcher = setInterval(() => {
-    const currentSnapshot = toSettingsSnapshot(resolveEffectiveSettings(ctx));
-    const changes = diffSettingsSnapshot(previousSettingsSnapshot, currentSnapshot);
-    if (changes.length > 0) {
-      previousSettingsSnapshot = logSettingsSnapshot(ctx, "settings:detected", { source: "poll" }, previousSettingsSnapshot);
-    }
-  }, 2000);
+  // No polling: the SDK 2 `setting:set` event carries { key, value } for every
+  // change, and the handler above already applies and logs it.
 
   ctx.events.on("voice:runtime_closed", handleVoiceRuntimeClosed(ctx));
 
@@ -332,7 +339,6 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
   setSettingsAccessor(null);
   setRuntimeSettingsOverrides({});
 
-  if (settingsWatcher) { clearInterval(settingsWatcher); settingsWatcher = null; }
   if (stopCoWatchingRunner) { stopCoWatchingRunner(); stopCoWatchingRunner = null; }
   unsubscribeProgress?.();
   unsubscribeProgress = null;
@@ -342,6 +348,7 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
 
   streamManager.cleanupAll();
   syncController.cleanupAll();
+  clearDownloadCache();
 
   ctx.logger.log(`[${PLUGIN_NAME}] Unloaded.`);
 };

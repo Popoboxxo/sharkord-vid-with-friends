@@ -81,7 +81,7 @@ export const resolveVideoCodecSource = async (
         inputPath ? path.basename(inputPath) : "input"
       }; declaring fallback profile-level-id ${profileLevelIdForMode(mode, undefined)}`
     );
-    return { mode };
+    return { mode, probed: false };
   }
 
   const declared = profileLevelIdForMode(mode, probed);
@@ -90,7 +90,7 @@ export const resolveVideoCodecSource = async (
       probed.level ?? "?"
     }, ${probed.width ?? "?"}x${probed.height ?? "?"} → ${mode} declares profile-level-id ${declared}`
   );
-  return { mode, profile: probed.profile, level: probed.level, width: probed.width, height: probed.height };
+  return { mode, profile: probed.profile, level: probed.level, width: probed.width, height: probed.height, probed: true };
 };
 
 /** Build the full H.264 codec parameters for the video producer. */

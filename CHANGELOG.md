@@ -4,6 +4,61 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-22
+
+### Fixed
+
+- **A/V lag measurement no longer feeds its own correction**: `time=` is the
+  output timestamp, so the applied `adelay` showed up as "drift" and the delay
+  ratcheted upward. Lag is derived from the delay-neutral pipeline start
+  (`updatedAt - time`), corrected with the right sign, with a 40 ms tolerance
+  and sampling across the stream; the first correction may jump, later ones stay
+  step-limited. Full-download mode adapts as well and uses a mode-aware base
+  delay (600 ms transcode / 60 ms copy). A lag above 900 ms during playback
+  restarts the pipeline at the current position with a corrected delay (30 s
+  cooldown).
+- **Short clips failed to start**: the buffer wait demanded 10 MB and ignored a
+  finished download; a completed download now counts as ready.
+- **Progressive mode waited for the full download** (120 s block): removed; ffmpeg
+  starts on the initial buffer while yt-dlp keeps writing.
+- **Mode flags ignored the setting**: `fullDownloadModePassed` was hardcoded
+  `true`, so progressive streams never used `-max_muxing_queue_size`.
+- **Copy mode codec probe**: download is locked to the probed format; a failed
+  probe falls back to transcode instead of declaring a guessed profile.
+- **Pause actually pauses**: pause/resume freeze the ffmpeg pipelines
+  (SIGSTOP/SIGCONT) in addition to the RTP producers; teardown sends SIGCONT
+  before SIGTERM.
+- **Seek reuses the download**: completed downloads move to a small cache
+  (video + audio per item, max 6 files, 6 h) and are reused when a seek or live
+  volume change restarts the pipeline; temp files are removed after playback.
+- **Audio drain**: the second track may finish its last packets (up to 1.5 s)
+  instead of being cut off.
+- **Live volume**: a volume change during playback restarts at the current
+  position when the download is cached (3 s cooldown), otherwise it applies with
+  the next video.
+- **Reconnect**: a closed producer is detected by the 5 s loop and the pipeline
+  restarts at the current position (30 s cooldown).
+- **Crash vs. end**: a non-clean ffmpeg exit no longer auto-advances; the
+  watchdog retries at the current position, the fatal path skips to the next
+  item. Watchdog end detection handles unknown duration and seeked streams.
+- **Cancel during preparation**: stop / new start / voice close abort an
+  in-flight start (AbortSignal, yt-dlp killed, partial files removed).
+- **Failure message**: a `/vid-watch` resolve/start error is posted into the
+  channel as a plugin reply (HTML-escaped).
+- **End of playback**: skipping the last item or reaching the end of the queue
+  tears the pipeline down; removing the current item skips to the next video.
+- **Host-only commands**: `/vid-pause`, `/vid-resume`, `/vid-skip`, `/vid-stop`,
+  `/vid-volume` and `/vid-remove` enforce the host rule like the UI.
+- **Queue**: `/vid-watch` while playing queues the item (REQ-004); REQ-035
+  updated accordingly.
+- **Settings**: `defaultVolume` applies to new channels; the dead `syncMode`
+  setting was removed; a failed start no longer clears the queue; the 2 s
+  settings poll is gone (SDK 2 `setting:set` covers it).
+- **Temp sweep is per channel**: active streams' temp files and files younger
+  than 10 minutes are protected.
+- Removed duplicate transport/producer code from `StreamManager` and unused
+  `monitorProcess*` helpers.
+
 ## [0.4.4] - 2026-12-10
 
 ### Added

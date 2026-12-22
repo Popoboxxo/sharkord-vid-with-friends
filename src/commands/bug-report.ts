@@ -187,7 +187,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
         throw new Error("Please describe the problem: /vid-bugreport <description>");
       }
 
-      const settingKeys = ["videoBitrate", "audioBitrate", "defaultVolume", "syncMode", "fullDownloadMode"];
+      const settingKeys = ["videoBitrate", "audioBitrate", "defaultVolume", "fullDownloadMode"];
       const settings: Record<string, unknown> = {};
       for (const key of settingKeys) {
         settings[key] = ctx.settings.get(key) ?? "(not set)";

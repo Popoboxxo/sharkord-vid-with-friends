@@ -2,10 +2,8 @@
  * Producer monitoring, health checks and process watchers.
  */
 import type { PluginContext } from "../utils/settings";
-import type { SpawnedProcess } from "../stream/ffmpeg";
 import type { StreamHandleLike } from "../stream/stream-manager";
 import { StreamManager } from "../stream/stream-manager";
-import { SyncController } from "../sync/sync-controller";
 
 /**
  * Monitor Mediasoup producer score events for RTP delivery diagnostics. (REQ-026)
@@ -148,50 +146,4 @@ export const scheduleHealthCheck = (
 
     ctx.logger.log(`[health:${channelId}] === End Health Check ===`);
   }, 5000);
-};
-
-/**
- * Watch a ffmpeg process and trigger auto-advance when it exits. (REQ-009)
- */
-export const monitorProcess = (
-  ctx: PluginContext,
-  channelId: number,
-  ffmpegProcess: SpawnedProcess,
-  streamManager: StreamManager,
-  syncController: SyncController
-): void => {
-  ffmpegProcess.process.exited
-    .then(async () => {
-      ctx.logger.debug(`[stream:${channelId}] ffmpeg process exited, checking auto-advance`);
-      streamManager.cleanup(channelId);
-      await syncController.onVideoEnded(channelId);
-    })
-    .catch((err: unknown) => {
-      ctx.logger.error(`[stream:${channelId}] ffmpeg process error:`, err);
-    });
-};
-
-/**
- * Monitor HLS ffmpeg process for auto-advance (REQ-009, HLS variant)
- */
-export const monitorProcessForAutoAdvance = (
-  ctx: PluginContext,
-  channelId: number,
-  bunProcess: ReturnType<typeof Bun.spawn>,
-  streamManager: StreamManager,
-  syncController: SyncController
-): void => {
-  bunProcess.exited
-    .then(async () => {
-      ctx.logger.log(`[stream:${channelId}] HLS ffmpeg process exited, checking auto-advance`);
-      streamManager.cleanup(channelId);
-      try {
-        await syncController.onVideoEnded(channelId);
-      } catch (err) {
-        ctx.logger.error(`[stream:${channelId}] Error during auto-advance:`, err);
-      }
-    })
-    .catch((err: unknown) => {
-      ctx.logger.error(`[stream:${channelId}] HLS ffmpeg process error:`, err);
-    });
 };

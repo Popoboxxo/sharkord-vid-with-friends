@@ -118,9 +118,12 @@ export type SpawnFfmpegOptions = {
    * mode cannot cut below the source GOP and ignores it.
    */
   lowLatency?: boolean;
+  /** Aborts download wait / sync-start wait and kills yt-dlp. */
+  signal?: AbortSignal;
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
-  onEnd?: () => void;
+  /** Called when the ffmpeg process exits; receives its exit code. */
+  onEnd?: (exitCode?: number | null) => void;
 };
 
 export type SpawnFfmpegForHLSOptions = {

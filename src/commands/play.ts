@@ -19,6 +19,7 @@ import { redactUrl } from "../utils/log-redact";
 import type { ResumeStore } from "../usecases/resume-store";
 import { videoKeyFor } from "../usecases/video-key";
 import { formatDurationClock } from "../utils/time-format";
+import { notifyPlaybackFailure, type MessageSender } from "./notify";
 
 type PluginContextLike = {
   commands: {
@@ -34,6 +35,8 @@ type PluginContextLike = {
     error: (...args: unknown[]) => void;
     debug: (...args: unknown[]) => void;
   };
+  /** SDK 2: post a plugin message into a channel (absent in old hosts). */
+  messages?: MessageSender;
 };
 
 export type PlayCommandDeps = {
@@ -79,9 +82,9 @@ export const registerPlayCommand = (
         query = query.slice(0, flag.index).trim();
       }
 
-      if (syncController.isPlaying(channelId)) {
-        return "A video is already playing in this channel. Use /vid-stop to stop it first.";
-      }
+      // REQ-004: while something plays, a new request joins the queue; the
+      // active stream (REQ-035: one stream per channel) keeps running.
+      const queuedBehindActive = syncController.isPlaying(channelId);
 
       let sourceUrl = query;
       const queryDisplay = query;
@@ -111,6 +114,15 @@ export const registerPlayCommand = (
 
       ctx.logger.log(`[watch] Resolving: ${sourceUrl}`);
 
+      const fail = (reason: string) =>
+        notifyPlaybackFailure({
+          messages: ctx.messages,
+          invoker,
+          label: queryDisplay,
+          reason,
+          logger: ctx.logger,
+        });
+
       // REQ-046/UX: Resolve and stream entirely in background — return immediately so the user
       // gets instant feedback without waiting 5–15s for yt-dlp to resolve the video.
       (async () => {
@@ -127,11 +139,13 @@ export const registerPlayCommand = (
           ctx.logger.debug(`[watch] Audio URL: ${redactUrl(resolved.audioUrl)}`);
         } catch (err) {
           ctx.logger.error(`[watch] Failed to resolve video:`, err);
+          await fail(err instanceof Error ? err.message : String(err));
           return;
         }
 
         if (!resolved.streamUrl) {
           ctx.logger.error(`[watch] No stream URL found for: ${sourceUrl}`);
+          await fail("keine Stream-URL gefunden");
           return;
         }
 
@@ -152,22 +166,39 @@ export const registerPlayCommand = (
 
         queueManager.add(channelId, item);
 
+        // Still playing by the time the resolve finished: the item waits in
+        // the queue; the host and the running stream are left untouched.
+        if (syncController.isPlaying(channelId)) {
+          const size = queueManager.getState(channelId).size;
+          ctx.logger.log(`[watch] Queued: "${resolved.title}" (position ${size})`);
+          return;
+        }
+
         // The user who started playback is the host and keeps the controls.
         syncController.setHostUserId(channelId, invoker.userId);
 
-        syncController.play(channelId).catch((err: unknown) => {
+        try {
+          await syncController.play(channelId);
+        } catch (err) {
           const errorMsg = err instanceof Error ? err.message : String(err);
           ctx.logger.error(`[watch] Failed to start stream:`, errorMsg);
           queueManager.remove(channelId, 1);
-        });
+          syncController.setPlaying(channelId, false);
+          syncController.setHostUserId(channelId, null);
+          await fail(errorMsg);
+        }
       })();
 
       // REQ-053-B: LOADING-Indikator bis echtes Stream-Starten
       // Sofort nach Join: "🔄 Loading..." für sofortige visuelle Rückmeldung
       const isSearch = sourceUrl.startsWith("ytsearch:");
-      const loading = isSearch
-        ? `🔄 Searching for "${queryDisplay}"...`
-        : `🔄 Loading video...`;
+      const loading = queuedBehindActive
+        ? (isSearch
+            ? `🔄 Searching for "${queryDisplay}" and adding it to the queue...`
+            : `🔄 Loading video and adding it to the queue...`)
+        : (isSearch
+            ? `🔄 Searching for "${queryDisplay}"...`
+            : `🔄 Loading video...`);
 
       // Weiter schauen: the same video watched before resumes at its saved
       // position (the sync controller applies it when the stream starts).

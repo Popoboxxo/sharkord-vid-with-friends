@@ -16,6 +16,8 @@ import { buildVideoStreamArgs, buildVideoCopyArgs, buildAudioStreamArgs } from "
 import { createYtDlpState, cleanupTempFile, spawnYtDlpDownload } from "./ffmpeg-download";
 import { waitForCompleteDownload, waitForProgressiveBuffer } from "./ffmpeg-buffer";
 import { launchFfmpegStream } from "./ffmpeg-ffmpeg";
+import { downloadCacheKey, lookupCompletedDownload } from "./download-cache";
+import { raceWithAbort, throwIfCancelled } from "./stream-cancelled";
 import type { SpawnFfmpegOptions, SpawnedProcess, FfmpegLoggers } from "./ffmpeg-types";
 
 /**
@@ -30,8 +32,10 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
     onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
     hlsOutputDir, hlsAudioSource, lowLatency = false,
-    loggers, onPhaseChange, onEnd,
+    loggers, onPhaseChange, onEnd, signal,
   } = options;
+
+  throwIfCancelled(signal);
 
   const ffmpegPath = getFfmpegPath();
   const binDir = path.dirname(ffmpegPath);
@@ -40,7 +44,11 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const waitForFullDownload = waitForDownloadComplete ?? shouldWaitForDownloadComplete(streamType);
   const progressiveMode = !waitForFullDownload;
-  const useLockedFormatId = shouldUseLockedFormatId(waitForFullDownload);
+  // Copy mode must download the exact format that was probed for its
+  // profile-level-id; an adaptive selector may pick another profile and make
+  // the producer declaration wrong.
+  const useLockedFormatId = shouldUseLockedFormatId(waitForFullDownload)
+    || (streamType === "video" && videoPipelineMode === "copy");
   const preferredFormatId = useLockedFormatId ? formatId : undefined;
   const useDirectVideoInput = false;
 
@@ -54,7 +62,15 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const ytDlpState = createYtDlpState();
 
-  if (!useDirectVideoInput && tempFilePath) {
+  // A seek (or a live volume change) restarts the pipeline; a completed
+  // download from the same item is reused instead of downloading from 0 again.
+  const cacheKey = downloadCacheKey(streamType, videoId, preferredFormatId);
+  const cachedInput = useDirectVideoInput ? null : lookupCompletedDownload(cacheKey);
+  const reusedFromCache = cachedInput !== null;
+
+  if (reusedFromCache) {
+    loggers.log(`[${tag}]`, `Reusing completed download: ${path.basename(cachedInput!)}`);
+  } else if (!useDirectVideoInput && tempFilePath) {
     const cacheDir = path.dirname(tempFilePath);
     mkdirSync(cacheDir, { recursive: true });
 
@@ -63,7 +79,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     spawnYtDlpDownload(ytDlpState, {
       ytDlpPath, binDir, sourceUrl, youtubeUrl,
       formatId: preferredFormatId, streamType, debugEnabled,
-      tempFilePath, videoId, loggers, tag,
+      tempFilePath, videoId, loggers, tag, signal,
     });
 
     loggers.log(`[Phase] DOWNLOADING — yt-dlp pipe started on temp file: ${path.basename(tempFilePath)}`);
@@ -72,18 +88,27 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   loggers.log(`[${tag}]`, `[RTP Config] PT=${payloadType}, SSRC=${ssrc}, dest=rtp://${rtpHost}:${rtpPort}`);
 
-  if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
-    await waitForCompleteDownload({
-      state: ytDlpState, tempFilePath, preferredFormatId,
-      tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
-      cleanup, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId,
-    });
-  } else if (!useDirectVideoInput && tempFilePath) {
-    await waitForProgressiveBuffer({
-      state: ytDlpState, tempFilePath, streamType,
-      tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
-      cleanup, onPhaseChange, ytDlpPath, binDir, sourceUrl, youtubeUrl, preferredFormatId, debugEnabled, videoId,
-    });
+  try {
+    if (reusedFromCache) {
+      notifyReadyForSyncStart?.();
+    } else if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
+      await waitForCompleteDownload({
+        state: ytDlpState, tempFilePath, preferredFormatId,
+        tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
+        cleanup, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, signal,
+      });
+    } else if (!useDirectVideoInput && tempFilePath) {
+      await waitForProgressiveBuffer({
+        state: ytDlpState, tempFilePath, streamType,
+        tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
+        cleanup, onPhaseChange, ytDlpPath, binDir, sourceUrl, youtubeUrl, preferredFormatId, debugEnabled, videoId, signal,
+      });
+    }
+  } catch (err) {
+    // Cancelled while waiting: stop yt-dlp and drop the partial file.
+    try { ytDlpState.proc?.kill("SIGTERM"); } catch { /* */ }
+    cleanup();
+    throw err;
   }
 
   // Symmetrisches Start-Gate: BEIDE Spuren warten auf dasselbe Signal.
@@ -93,21 +118,22 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   // Signal wird aufgelöst, sobald beide Spuren "ready" gemeldet haben; der
   // Timeout verhindert, dass eine fehlende Audiospur den Stream blockiert.
   if (waitForSyncStartSignal) {
-    await Promise.race([
+    await raceWithAbort(Promise.race([
       waitForSyncStartSignal,
       new Promise<void>((resolve) => setTimeout(resolve, 20000)),
-    ]);
+    ]), signal);
     loggers.log(`[${tag}]`, "Synchronized start signal received — spawning ffmpeg");
   }
+  throwIfCancelled(signal);
 
   const useRealtimeReading = true;
-  const ffmpegInput = useDirectVideoInput ? sourceUrl : tempFilePath;
+  const ffmpegInput = useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath);
   if (!ffmpegInput) {
     cleanup();
     throw new Error(`${tag}: missing ffmpeg input`);
   }
 
-  const fullDownloadModePassed = !useDirectVideoInput ? true : waitForFullDownload;
+  const fullDownloadModePassed = waitForFullDownload;
   const videoArgsOptions = {
     inputPath: ffmpegInput, rtpHost, rtpPort, payloadType, ssrc, bitrate,
     realtimeReading: useRealtimeReading, fullDownloadMode: fullDownloadModePassed, debugEnabled,
@@ -125,11 +151,18 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
         startOffsetSeconds,
       });
 
-  return launchFfmpegStream({
+  const spawned = launchFfmpegStream({
     ffmpegPath, args, tag, loggers, debugEnabled, fullDownloadModePassed,
     onProgressTimeSeconds, expectedDurationSeconds, onPhaseChange, onEnd,
     cleanup, ytDlpProc: ytDlpState.proc,
   });
+
+  // The temp file is what cleanup/teardown has to remove. A cached input is
+  // deliberately left in place (that is what makes the next seek cheap).
+  return {
+    ...spawned,
+    tempFilePath: reusedFromCache ? undefined : tempFilePath,
+  };
 };
 
 /**

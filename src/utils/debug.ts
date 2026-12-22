@@ -26,8 +26,8 @@ export const debugLogFormattedSettings = (
     videoBitrateKbps: number;
     audioBitrateKbps: number;
     defaultVolume: number;
-    syncMode: string;
     fullDownloadMode: boolean;
+    lowLatency?: boolean;
   }
 ): void => {
   ctx.logger.debug(
@@ -37,8 +37,8 @@ export const debugLogFormattedSettings = (
     `║ 🎥 Video Bitrate:        ${effective.videoBitrateKbps} kbps\n` +
     `║ 🔊 Audio Bitrate:        ${effective.audioBitrateKbps} kbps\n` +
     `║ 🔉 Volume:               ${effective.defaultVolume}%\n` +
-    `║ 🔄 Sync Mode:            ${effective.syncMode === "server" ? "Server-Side RTP" : "Client-Sync (Hybrid)"}\n` +
     `║ ⬇️  Full Download Mode:    ${effective.fullDownloadMode ? "ON (wait for complete download)" : "OFF (progressive start)"}\n` +
+    `║ ⚡ Low Latency HLS:       ${effective.lowLatency ? "ON" : "OFF"}\n` +
     `${"═".repeat(70)}\n`
   );
 };
