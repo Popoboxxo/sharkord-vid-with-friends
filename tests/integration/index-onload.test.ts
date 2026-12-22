@@ -103,7 +103,6 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(parsed.settings).toHaveProperty("videoBitrate");
     expect(parsed.settings).toHaveProperty("audioBitrate");
     expect(parsed.settings).toHaveProperty("defaultVolume");
-    expect(parsed.settings).toHaveProperty("syncMode");
     expect(parsed.settings).toHaveProperty("fullDownloadMode");
 
     // Readable companion log should also be present
@@ -180,7 +179,6 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(structuredPayload.settings).toHaveProperty("videoBitrate");
     expect(structuredPayload.settings).toHaveProperty("audioBitrate");
     expect(structuredPayload.settings).toHaveProperty("defaultVolume");
-    expect(structuredPayload.settings).toHaveProperty("syncMode");
     expect(structuredPayload.settings).toHaveProperty("fullDownloadMode", true);
     expect(Array.isArray(structuredPayload.changed)).toBe(true);
 

@@ -5,6 +5,7 @@
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 
 type PluginContextLike = {
   commands: {
@@ -41,6 +42,9 @@ export const registerVolumeCommand = (
       // Ohne Argument zeigt der Befehl den aktuellen Pegel, statt den Host
       // mit einer Zod-Meldung ("expected number, received nan") antworten zu
       // lassen - der haeufigste Fall ist "wie laut steht es gerade?".
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
+
       const raw = args?.level;
       const parsed = typeof raw === "string" ? Number(raw.replace("%", "").trim()) : raw;
       if (parsed === undefined || parsed === null || Number.isNaN(parsed)) {
@@ -54,6 +58,9 @@ export const registerVolumeCommand = (
 
       const level = Math.round(parsed);
       syncController.setVolume(channelId, level);
+      if (syncController.applyVolumeLive(channelId)) {
+        return `Volume set to ${level}%. Applied to the running video.`;
+      }
       return `Volume set to ${level}%. Applies to the next video.`;
     },
   });

@@ -105,6 +105,23 @@ export const shouldWaitForDownloadComplete = (streamType: "video" | "audio"): bo
 export const shouldCleanupDownloadedData = (debugEnabled: boolean): boolean =>
   !debugEnabled;
 
+/**
+ * Whether the progressive buffer wait may start ffmpeg.
+ *
+ * A finished download counts as ready regardless of its size: short clips are
+ * legitimately smaller than the fixed threshold, and waiting for a size they
+ * can never reach made them fail after 30s.
+ */
+export const isInitialBufferReady = (
+  fileSize: number,
+  minInitialBytes: number,
+  downloadExitCode: number | null
+): boolean => {
+  if (fileSize <= 0) return false;
+  if (fileSize >= minInitialBytes) return true;
+  return downloadExitCode === 0;
+};
+
 /** Returns true if a format ID is an HLS sub-format that may not be available across different server IPs. (REQ-042) */
 export const isHlsSubFormatId = (formatId: string | undefined): boolean => {
   if (!formatId || !formatId.trim()) return false;

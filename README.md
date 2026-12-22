@@ -25,15 +25,15 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 ## Known Issues & Limitations (Alpha)
 
-- **Audio/video sync** can drift during long playback sessions
-- **Auto-advance** may occasionally hang between queue items
-- **Pause/resume** does not always restore the stream cleanly
-- **Hybrid-sync mode** (client-side YouTube player) is experimental and largely untested
-- **Queue operations** (skip, remove) can produce race conditions under load
-- **Error handling** is minimal — invalid URLs or network issues may cause silent failures
-- **UI components** (NowPlaying badge, Queue panel) may not update in real-time
-- **Volume control** changes may not take effect until the next track
-- **No reconnection logic** — if the Mediasoup transport drops, a manual `/vid-stop` + replay is needed
+- **UI components** poll the server state every 3–5 seconds
+- **Live volume** applies immediately only when the item's download is cached
+  (restart at the current position); otherwise it takes effect with the next video
+- **Reconnect** is a restart at the current position when a producer closes
+  (checked every 5 s), not an in-place transport recovery
+- **Seek** reuses a completed download from the cache (max 6 files, 6 h); seeking
+  before the download finished downloads the item again
+- A failed `/vid-watch` is reported as a plugin message in the channel; there is
+  no retry button in the UI
 
 ## Features
 

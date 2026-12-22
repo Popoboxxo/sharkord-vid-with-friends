@@ -65,6 +65,8 @@ export type ChannelStreamResources = {
   videoTempFile?: string;
   audioTempFile?: string;
   debugEnabled?: boolean;
+  /** Hooks run on cleanup (e.g. stopping per-stream timers). */
+  cleanupHooks?: Array<() => void>;
 };
 
 /** Transports only (before producers are created) */
@@ -109,4 +111,6 @@ export type VideoCodecSource = {
   height?: number;
   /** Defaults to `transcode` (libx264 baseline). */
   mode?: VideoPipelineMode;
+  /** True when the profile/level came from a real ffprobe run. */
+  probed?: boolean;
 };

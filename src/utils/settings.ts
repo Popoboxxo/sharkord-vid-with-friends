@@ -45,8 +45,6 @@ export type PluginContext = Pick<
   };
 };
 
-export type SyncMode = "server" | "client";
-
 /**
  * Video pipeline mode: `transcode` re-encodes with libx264 (baseline), `copy`
  * forwards the source H.264 untouched. The producer's declared
@@ -58,7 +56,6 @@ export type EffectivePluginSettings = {
   videoBitrateKbps: number;
   audioBitrateKbps: number;
   defaultVolume: number;
-  syncMode: SyncMode;
   fullDownloadMode: boolean;
   videoPipelineMode: VideoPipelineMode;
   lowLatency: boolean;
@@ -68,7 +65,6 @@ export type EffectiveSettingsSnapshot = {
   videoBitrate: number;
   audioBitrate: number;
   defaultVolume: number;
-  syncMode: SyncMode;
   fullDownloadMode: boolean;
   videoPipelineMode: VideoPipelineMode;
   lowLatency: boolean;
@@ -136,9 +132,6 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
       const n = Number(value);
       if (Number.isFinite(n)) override.defaultVolume = clampNumber(n, 0, 100);
     }
-    if (key === "syncMode") {
-      override.syncMode = value === "client" ? "client" : "server";
-    }
     if (key === "fullDownloadMode") {
       override.fullDownloadMode = parseBooleanSetting(value, false);
     }
@@ -168,13 +161,11 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
   const rawVideoBitrate = Number(getSettingValue(ctx, "videoBitrate"));
   const rawAudioBitrate = Number(getSettingValue(ctx, "audioBitrate"));
   const rawDefaultVolume = Number(getSettingValue(ctx, "defaultVolume"));
-  const rawSyncMode = getSettingValue(ctx, "syncMode");
   const rawFullDownloadMode = getSettingValue(ctx, "fullDownloadMode");
 
   const resolvedVideoBitrate = runtimeSettingsOverrides.videoBitrate ?? rawVideoBitrate;
   const resolvedAudioBitrate = runtimeSettingsOverrides.audioBitrate ?? rawAudioBitrate;
   const resolvedDefaultVolume = runtimeSettingsOverrides.defaultVolume ?? rawDefaultVolume;
-  const resolvedSyncMode = runtimeSettingsOverrides.syncMode ?? rawSyncMode;
   const resolvedFullDownloadMode = runtimeSettingsOverrides.fullDownloadMode ?? rawFullDownloadMode;
   const rawVideoPipelineMode = getSettingValue(ctx, "videoPipelineMode");
   const resolvedVideoPipelineMode =
@@ -193,14 +184,12 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
     ? clampNumber(Number(resolvedDefaultVolume), 0, 100)
     : DEFAULT_SETTINGS.DEFAULT_VOLUME;
 
-  const syncMode: SyncMode = resolvedSyncMode === "client" ? "client" : "server";
   const fullDownloadMode = parseBooleanSetting(resolvedFullDownloadMode, false);
 
   return {
     videoBitrateKbps,
     audioBitrateKbps,
     defaultVolume,
-    syncMode,
     fullDownloadMode,
     videoPipelineMode: resolvedVideoPipelineMode,
     lowLatency: parseBooleanSetting(resolvedLowLatency, false),
@@ -211,7 +200,6 @@ export const toSettingsSnapshot = (effective: EffectivePluginSettings): Effectiv
   videoBitrate: effective.videoBitrateKbps,
   audioBitrate: effective.audioBitrateKbps,
   defaultVolume: effective.defaultVolume,
-  syncMode: effective.syncMode,
   fullDownloadMode: effective.fullDownloadMode,
   videoPipelineMode: effective.videoPipelineMode,
   lowLatency: effective.lowLatency,
@@ -225,7 +213,6 @@ export const diffSettingsSnapshot = (
     "videoBitrate",
     "audioBitrate",
     "defaultVolume",
-    "syncMode",
     "fullDownloadMode",
     "videoPipelineMode",
     "lowLatency",
@@ -261,7 +248,7 @@ export const logSettingsSnapshot = (
   ctx.logger.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
   ctx.logger.log(
     `[${PLUGIN_NAME}] [Settings:Readable]`,
-    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode} | videoPipelineMode=${effective.videoPipelineMode} | lowLatency=${effective.lowLatency}`
+    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | fullDownloadMode=${effective.fullDownloadMode} | videoPipelineMode=${effective.videoPipelineMode} | lowLatency=${effective.lowLatency}`
   );
 
   if (changes.length > 0) {

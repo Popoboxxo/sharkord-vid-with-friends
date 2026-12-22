@@ -16,7 +16,7 @@ export function launchFfmpegStream(options: {
   onProgressTimeSeconds?: (seconds: number) => void;
   expectedDurationSeconds?: number;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
-  onEnd?: () => void;
+  onEnd?: (exitCode?: number | null) => void;
   cleanup: () => void;
   ytDlpProc: ReturnType<typeof Bun.spawn> | null;
 }): SpawnedProcess {
@@ -184,7 +184,7 @@ export function launchFfmpegStream(options: {
       loggers.error(`[${tag}]`, `[FFmpeg] ✗ Exited with error code ${exitCode}`);
     }
 
-    onEnd?.();
+    onEnd?.(exitCode);
   });
 
   return {
@@ -195,9 +195,13 @@ export function launchFfmpegStream(options: {
     kill() {
       killed = true;
       try {
+        // A paused (SIGSTOP) process does not receive SIGTERM until it is
+        // continued, so wake it first.
+        proc.kill("SIGCONT");
         proc.kill("SIGTERM");
+        ytDlpProc?.kill("SIGCONT");
         ytDlpProc?.kill("SIGTERM");
-        loggers.debug(`[${tag}]`, "[Kill] SIGTERM sent to ffmpeg and optional yt-dlp process");
+        loggers.debug(`[${tag}]`, "[Kill] SIGCONT+SIGTERM sent to ffmpeg and optional yt-dlp process");
       } catch {
         // Process may already be dead
       }

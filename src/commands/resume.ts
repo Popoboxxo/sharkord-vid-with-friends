@@ -10,6 +10,7 @@
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 import type { AttributionTracker } from "../usecases/attribution";
 import type { ResumeStore } from "../usecases/resume-store";
 import type { QueueManager } from "../queue/queue-manager";
@@ -69,6 +70,9 @@ export const registerResumeCommand = (
       if (!channelId) {
         throw new Error("You must be in a voice channel to resume.");
       }
+
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
 
       const isPlaying = syncController.isPlaying(channelId);
       const hasActiveStream = streamControl?.isActive?.(channelId) ?? false;

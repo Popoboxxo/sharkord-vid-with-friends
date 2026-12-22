@@ -6,6 +6,7 @@ import path from "path";
 import { existsSync, unlinkSync } from "fs";
 import { shouldCleanupDownloadedData, buildDebugCacheFileName, getDebugCacheDir } from "./ffmpeg-utils";
 import { buildYtDlpDownloadCmd } from "./ffmpeg-config";
+import { cachedFilePath, downloadCacheKey, rememberCompletedDownload } from "./download-cache";
 import { redactCommand } from "../utils/log-redact";
 import type { FfmpegLoggers } from "./ffmpeg-types";
 
@@ -89,6 +90,7 @@ export function spawnYtDlpDownload(
     videoId: string;
     loggers: FfmpegLoggers;
     tag: string;
+    signal?: AbortSignal;
   }
 ): void {
   const {
@@ -136,6 +138,14 @@ export function spawnYtDlpDownload(
   });
   state.exit = state.proc.exited;
 
+  if (options.signal) {
+    const killOnAbort = () => {
+      try { state.proc?.kill("SIGTERM"); } catch { /* already gone */ }
+    };
+    if (options.signal.aborted) killOnAbort();
+    else options.signal.addEventListener("abort", killOnAbort, { once: true });
+  }
+
   loggers.debug(`[${tag}]`, `[yt-dlp] Process started (PID: ${state.proc.pid})`);
 
   readYtDlpStderr(state.proc, state, tag, loggers);
@@ -160,6 +170,15 @@ export function spawnYtDlpDownload(
         } catch (err) {
           loggers.debug(`[${tag}]`, `[Debug] Could not write cache copy: ${String(err)}`);
         }
+      }
+
+      // Cache the finished file so a seek/restart reads it instead of
+      // downloading from second 0 again.
+      const cacheKey = downloadCacheKey(streamType, videoId, formatId);
+      const extension = path.extname(tempFilePath).slice(1) || "bin";
+      const targetPath = cachedFilePath(streamType, videoId, formatId, extension);
+      if (rememberCompletedDownload(cacheKey, tempFilePath, targetPath)) {
+        loggers.debug(`[${tag}]`, `[Cache] Download cached as ${path.basename(targetPath)}`);
       }
     } else {
       loggers.debug(`[${tag}]`, `[yt-dlp] Stopped (exit ${code})`);

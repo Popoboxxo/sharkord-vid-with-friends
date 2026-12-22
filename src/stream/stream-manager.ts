@@ -23,6 +23,9 @@ import { profileLevelIdForMode, profileLevelIdsMatch } from "./h264-profile";
 export * from "../types/stream";
 export { StreamWatchdog } from "./stream-watchdog";
 
+/** A temp file younger than this is assumed to belong to a running preparation. */
+const ORPHAN_MIN_AGE_MS = 10 * 60 * 1000;
+
 // ---- StreamManager ----
 
 export class StreamManager {
@@ -49,7 +52,22 @@ export class StreamManager {
     return this.activeStreams.get(channelId);
   }
 
-  /** Pause active RTP stream for a channel (REQ-013). */
+  /** Register a hook that runs when the channel's stream is torn down. */
+  addCleanupHook(channelId: number, hook: () => void): void {
+    const resources = this.activeStreams.get(channelId);
+    if (!resources) return;
+    if (!resources.cleanupHooks) resources.cleanupHooks = [];
+    resources.cleanupHooks.push(hook);
+  }
+
+  /**
+   * Pause active RTP stream for a channel (REQ-013).
+   *
+   * Pausing the producers only stops RTP forwarding: the ffmpeg pipelines would
+   * keep reading at 1x and the video would jump ahead by the paused duration on
+   * resume. The processes are frozen as well (SIGSTOP), so position, progress
+   * and content stay where they were.
+   */
   pauseChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
     if (!resources) return false;
@@ -57,6 +75,8 @@ export class StreamManager {
       resources.audioProducer.pause?.();
       resources.videoProducer.pause?.();
     } catch { /* ignore */ }
+    this.signalProcess(resources.videoProcess, "SIGSTOP");
+    this.signalProcess(resources.audioProcess, "SIGSTOP");
     return true;
   }
 
@@ -64,11 +84,19 @@ export class StreamManager {
   resumeChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
     if (!resources) return false;
+    this.signalProcess(resources.videoProcess, "SIGCONT");
+    this.signalProcess(resources.audioProcess, "SIGCONT");
     try {
       resources.audioProducer.resume?.();
       resources.videoProducer.resume?.();
     } catch { /* ignore */ }
     return true;
+  }
+
+  private signalProcess(process: ChannelStreamResources["videoProcess"], signal: "SIGSTOP" | "SIGCONT"): void {
+    try {
+      process?.process?.kill?.(signal);
+    } catch { /* process may already be gone */ }
   }
 
   /**
@@ -227,6 +255,9 @@ export class StreamManager {
 
     const resources = this.activeStreams.get(channelId);
     if (resources) {
+      for (const hook of resources.cleanupHooks ?? []) {
+        try { hook(); } catch { /* */ }
+      }
       resources.videoProcess?.kill();
       resources.audioProcess?.kill();
 
@@ -257,9 +288,20 @@ export class StreamManager {
     this.sweepOrphanedTempFiles();
   }
 
-  /** Sweep orphaned temp files from crashes or previous sessions. (REQ-037) */
+  /**
+   * Sweep orphaned temp files from crashes or previous sessions. (REQ-037)
+   *
+   * Files of live streams are protected and young files are left alone: a
+   * download that is still in its preparation phase has no active resources
+   * yet, and a stop in another channel must not delete it.
+   */
   sweepOrphanedTempFiles(): void {
-    sweepOrphanedTempFiles();
+    const protectedPaths = new Set<string>();
+    for (const resources of this.activeStreams.values()) {
+      if (resources.videoTempFile) protectedPaths.add(resources.videoTempFile);
+      if (resources.audioTempFile) protectedPaths.add(resources.audioTempFile);
+    }
+    sweepOrphanedTempFiles({ protectedPaths, minAgeMs: ORPHAN_MIN_AGE_MS });
   }
 
   // ---- Watchdog delegation ----

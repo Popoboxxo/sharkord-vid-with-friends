@@ -8,6 +8,7 @@
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 import type { AttributionTracker } from "../usecases/attribution";
 
 type StreamControlLike = {
@@ -56,6 +57,9 @@ export const registerPauseCommand = (
       if (!channelId) {
         throw new Error("You must be in a voice channel to pause.");
       }
+
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
 
       const isPlaying = syncController.isPlaying(channelId);
       const hasActiveStream = streamControl?.isActive?.(channelId) ?? false;

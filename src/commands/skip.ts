@@ -7,6 +7,7 @@
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 import type { StreamManager } from "../stream/stream-manager";
 import type { AttributionTracker } from "../usecases/attribution";
 
@@ -36,6 +37,9 @@ export const registerSkipCommand = (
       if (!channelId) {
         throw new Error("You must be in a voice channel to skip.");
       }
+
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
 
       const isPlaying = syncController.isPlaying(channelId);
       const hasActiveStream = streamManager?.isActive(channelId) ?? false;
