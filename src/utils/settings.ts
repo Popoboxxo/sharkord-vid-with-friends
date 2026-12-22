@@ -25,9 +25,17 @@ export type PluginCommandDefinition<TArgs = void> = {
   executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
 };
 
+/**
+ * The logging surface this plugin codes against: the SDK-2 `logger` namespace.
+ * `ctx.log` / `ctx.debug` / `ctx.error` are deprecated aliases of the same
+ * functions (packages/plugin-sdk/src/index.ts) and are intentionally not part
+ * of this type anymore.
+ */
+export type PluginLogger = SharkordPluginContext["logger"];
+
 export type PluginContext = Pick<
   SharkordPluginContext,
-  "log" | "debug" | "error" | "events" | "voice" | "settings"
+  "logger" | "events" | "voice" | "settings" | "dataPath" | "http"
 > & {
   commands: {
     // Method syntax on purpose: TS compares method parameters bivariantly, so
@@ -37,24 +45,33 @@ export type PluginContext = Pick<
   };
 };
 
-export type SyncMode = "server" | "client";
+/**
+ * Video pipeline mode: `transcode` re-encodes with libx264 (baseline), `copy`
+ * forwards the source H.264 untouched. The producer's declared
+ * `profile-level-id` is coupled to this (see src/stream/h264-profile.ts).
+ */
+export type VideoPipelineMode = "copy" | "transcode";
 
 export type EffectivePluginSettings = {
   videoBitrateKbps: number;
   audioBitrateKbps: number;
   defaultVolume: number;
-  syncMode: SyncMode;
   fullDownloadMode: boolean;
-  debugMode: boolean;
+  videoPipelineMode: VideoPipelineMode;
+  lowLatency: boolean;
+  /** YouTube cookies from the plugin settings (secret field), may be empty. */
+  youtubeCookies: string;
 };
 
 export type EffectiveSettingsSnapshot = {
   videoBitrate: number;
   audioBitrate: number;
   defaultVolume: number;
-  syncMode: SyncMode;
   fullDownloadMode: boolean;
-  debugMode: boolean;
+  videoPipelineMode: VideoPipelineMode;
+  lowLatency: boolean;
+  /** YouTube cookies for yt-dlp, entered in the plugin settings (secret). */
+  youtubeCookies: string;
 };
 
 // ---- State ----
@@ -119,14 +136,17 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
       const n = Number(value);
       if (Number.isFinite(n)) override.defaultVolume = clampNumber(n, 0, 100);
     }
-    if (key === "syncMode") {
-      override.syncMode = value === "client" ? "client" : "server";
-    }
     if (key === "fullDownloadMode") {
       override.fullDownloadMode = parseBooleanSetting(value, false);
     }
-    if (key === "debugMode") {
-      override.debugMode = parseBooleanSetting(value, false);
+    if (key === "videoPipelineMode") {
+      override.videoPipelineMode = value === "copy" ? "copy" : "transcode";
+    }
+    if (key === "lowLatency") {
+      override.lowLatency = parseBooleanSetting(value, false);
+    }
+    if (key === "youtubeCookies") {
+      override.youtubeCookies = String(value ?? "");
     }
   };
 
@@ -148,16 +168,20 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
   const rawVideoBitrate = Number(getSettingValue(ctx, "videoBitrate"));
   const rawAudioBitrate = Number(getSettingValue(ctx, "audioBitrate"));
   const rawDefaultVolume = Number(getSettingValue(ctx, "defaultVolume"));
-  const rawSyncMode = getSettingValue(ctx, "syncMode");
   const rawFullDownloadMode = getSettingValue(ctx, "fullDownloadMode");
-  const rawDebugMode = getSettingValue(ctx, "debugMode");
 
   const resolvedVideoBitrate = runtimeSettingsOverrides.videoBitrate ?? rawVideoBitrate;
   const resolvedAudioBitrate = runtimeSettingsOverrides.audioBitrate ?? rawAudioBitrate;
   const resolvedDefaultVolume = runtimeSettingsOverrides.defaultVolume ?? rawDefaultVolume;
-  const resolvedSyncMode = runtimeSettingsOverrides.syncMode ?? rawSyncMode;
   const resolvedFullDownloadMode = runtimeSettingsOverrides.fullDownloadMode ?? rawFullDownloadMode;
-  const resolvedDebugMode = runtimeSettingsOverrides.debugMode ?? rawDebugMode;
+  const rawVideoPipelineMode = getSettingValue(ctx, "videoPipelineMode");
+  const resolvedVideoPipelineMode =
+    runtimeSettingsOverrides.videoPipelineMode ??
+    (rawVideoPipelineMode === "copy" ? "copy" : "transcode");
+  const rawLowLatency = getSettingValue(ctx, "lowLatency");
+  const resolvedLowLatency = runtimeSettingsOverrides.lowLatency ?? rawLowLatency;
+  const rawYoutubeCookies = getSettingValue(ctx, "youtubeCookies");
+  const resolvedYoutubeCookies = runtimeSettingsOverrides.youtubeCookies ?? rawYoutubeCookies;
 
   const videoBitrateKbps = Number.isFinite(resolvedVideoBitrate)
     ? clampNumber(Number(resolvedVideoBitrate), 1000, 12000)
@@ -169,17 +193,16 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
     ? clampNumber(Number(resolvedDefaultVolume), 0, 100)
     : DEFAULT_SETTINGS.DEFAULT_VOLUME;
 
-  const syncMode: SyncMode = resolvedSyncMode === "client" ? "client" : "server";
   const fullDownloadMode = parseBooleanSetting(resolvedFullDownloadMode, false);
-  const debugMode = parseBooleanSetting(resolvedDebugMode, false);
 
   return {
     videoBitrateKbps,
     audioBitrateKbps,
     defaultVolume,
-    syncMode,
     fullDownloadMode,
-    debugMode,
+    videoPipelineMode: resolvedVideoPipelineMode,
+    lowLatency: parseBooleanSetting(resolvedLowLatency, false),
+    youtubeCookies: typeof resolvedYoutubeCookies === "string" ? resolvedYoutubeCookies : "",
   };
 };
 
@@ -187,9 +210,10 @@ export const toSettingsSnapshot = (effective: EffectivePluginSettings): Effectiv
   videoBitrate: effective.videoBitrateKbps,
   audioBitrate: effective.audioBitrateKbps,
   defaultVolume: effective.defaultVolume,
-  syncMode: effective.syncMode,
   fullDownloadMode: effective.fullDownloadMode,
-  debugMode: effective.debugMode,
+  videoPipelineMode: effective.videoPipelineMode,
+  lowLatency: effective.lowLatency,
+  youtubeCookies: effective.youtubeCookies,
 });
 
 export const diffSettingsSnapshot = (
@@ -200,9 +224,9 @@ export const diffSettingsSnapshot = (
     "videoBitrate",
     "audioBitrate",
     "defaultVolume",
-    "syncMode",
     "fullDownloadMode",
-    "debugMode",
+    "videoPipelineMode",
+    "lowLatency",
   ];
 
   const changes: Array<{ key: keyof EffectiveSettingsSnapshot; from: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot]; to: EffectiveSettingsSnapshot[keyof EffectiveSettingsSnapshot] }> = [];
@@ -232,15 +256,15 @@ export const logSettingsSnapshot = (
     settings: currentSnapshot,
   };
 
-  ctx.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
-  ctx.log(
+  ctx.logger.log(`[${PLUGIN_NAME}] [Settings] (${trigger})`, JSON.stringify(structured));
+  ctx.logger.log(
     `[${PLUGIN_NAME}] [Settings:Readable]`,
-    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | syncMode=${effective.syncMode} | fullDownloadMode=${effective.fullDownloadMode} | debugMode=${effective.debugMode}`
+    `video=${effective.videoBitrateKbps}kbps | audio=${effective.audioBitrateKbps}kbps | volume=${effective.defaultVolume}% | fullDownloadMode=${effective.fullDownloadMode} | videoPipelineMode=${effective.videoPipelineMode} | lowLatency=${effective.lowLatency}`
   );
 
   if (changes.length > 0) {
     const diffReadable = changes.map((entry) => `${entry.key}: ${String(entry.from)} -> ${String(entry.to)}`).join(" | ");
-    ctx.log(`[${PLUGIN_NAME}] [Settings:Changed]`, diffReadable);
+    ctx.logger.log(`[${PLUGIN_NAME}] [Settings:Changed]`, diffReadable);
   }
 
   return currentSnapshot;

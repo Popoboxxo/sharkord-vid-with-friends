@@ -6,6 +6,7 @@
 import { describe, it, expect } from "bun:test";
 import { onLoad, onUnload } from "../../src/plugin-lifecycle";
 import { onLoad as onServerLoad } from "../../src/server/index";
+import { syncController } from "../../src/utils/plugin-state";
 import { createMockPluginContext } from "./mock-plugin-context";
 
 describe("Plugin entrypoint lifecycle", () => {
@@ -37,6 +38,19 @@ describe("Plugin entrypoint lifecycle", () => {
     // SDK 2: the host renders the components exported by the client bundle;
     // the server half only enables the UI (ctx.ui.enable()).
     expect(ctx.ui.enableCalls).toBeGreaterThan(0);
+
+    onUnload(ctx as never);
+  });
+
+  it("[REQ-017] should register vid:state and vid:control actions and a seek handler", async () => {
+    const ctx = createMockPluginContext();
+
+    await onServerLoad(ctx as never);
+
+    expect(ctx.actions.registered.has("vid:state")).toBe(true);
+    expect(ctx.actions.registered.has("vid:control")).toBe(true);
+    // Seek restarts the pipeline, so the lifecycle must wire the capability.
+    expect(syncController.canSeek()).toBe(true);
 
     onUnload(ctx as never);
   });
@@ -89,15 +103,44 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(parsed.settings).toHaveProperty("videoBitrate");
     expect(parsed.settings).toHaveProperty("audioBitrate");
     expect(parsed.settings).toHaveProperty("defaultVolume");
-    expect(parsed.settings).toHaveProperty("syncMode");
     expect(parsed.settings).toHaveProperty("fullDownloadMode");
-    expect(parsed.settings).toHaveProperty("debugMode");
 
     // Readable companion log should also be present
     const readableLog = ctx.logs.find(
       (l) => l.level === "log" && l.args.some((a) => typeof a === "string" && a.includes("[Settings:Readable]"))
     );
     expect(readableLog).toBeDefined();
+
+    onUnload(ctx as never);
+  });
+
+  it("[REQ-026] should route every log call through ctx.logger and no longer register debugMode", async () => {
+    const ctx = createMockPluginContext();
+
+    await onLoad(ctx as never);
+
+    // The deprecated flat aliases are gone from the context the plugin expects:
+    // everything goes through the logger namespace.
+    expect((ctx as Record<string, unknown>).log).toBeUndefined();
+    expect((ctx as Record<string, unknown>).debug).toBeUndefined();
+    expect((ctx as Record<string, unknown>).error).toBeUndefined();
+
+    const defs = ctx.settings.registeredDefinitions;
+    expect(defs.find((d) => d.key === "debugMode")).toBeUndefined();
+
+    onUnload(ctx as never);
+  });
+
+  it("[REQ-017] should register the stream HTTP route the viewer reads", async () => {
+    const ctx = createMockPluginContext();
+
+    await onServerLoad(ctx as never);
+
+    // The <video> in FULL_SCREEN cannot send the session token, so the route
+    // is public and serves only files of the running stream (hls-serving.ts).
+    const route = ctx.http.registered.get("GET /stream/*");
+    expect(route).toBeDefined();
+    expect(route!.options).toBeUndefined();
 
     onUnload(ctx as never);
   });
@@ -112,10 +155,11 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(handlers).toBeDefined();
     expect(handlers!.size).toBeGreaterThan(0);
 
-    // Simulate a settings change event
+    // Simulate a settings change event (debugMode no longer exists: SDK 2
+    // diagnostics always run through ctx.logger.debug and the host filters).
     const logCountBefore = ctx.logs.length;
     ctx.settings.set("fullDownloadMode", true);
-    ctx.events.emit("setting:set", { key: "debugMode", value: true });
+    ctx.events.emit("setting:set", { key: "fullDownloadMode", value: true });
     const logCountAfter = ctx.logs.length;
 
     // Should have logged at least structured + readable settings logs
@@ -135,9 +179,7 @@ describe("Plugin entrypoint lifecycle", () => {
     expect(structuredPayload.settings).toHaveProperty("videoBitrate");
     expect(structuredPayload.settings).toHaveProperty("audioBitrate");
     expect(structuredPayload.settings).toHaveProperty("defaultVolume");
-    expect(structuredPayload.settings).toHaveProperty("syncMode");
     expect(structuredPayload.settings).toHaveProperty("fullDownloadMode", true);
-    expect(structuredPayload.settings).toHaveProperty("debugMode");
     expect(Array.isArray(structuredPayload.changed)).toBe(true);
 
     const changedReadable = ctx.logs.slice(logCountBefore).find(

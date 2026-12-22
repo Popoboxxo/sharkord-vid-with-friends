@@ -7,6 +7,9 @@
  * Referenced by: REQ-001, REQ-006, REQ-007, REQ-008, REQ-010, REQ-011, REQ-012, REQ-013
  */
 import { describe, it, expect, beforeEach } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir as osTmpdir } from "os";
+import path from "path";
 import { QueueManager } from "../../src/queue/queue-manager";
 import { SyncController } from "../../src/sync/sync-controller";
 import { registerPlayCommand } from "../../src/commands/play";
@@ -100,15 +103,18 @@ describe("Commands", () => {
       ).rejects.toThrow();
     });
 
-    it("[REQ-035] should reject starting a second video when one is already active", async () => {
+    it("[REQ-004] should queue a second request while a video is active instead of rejecting it", async () => {
       registerPlayCommand(ctx as never, queueManager, syncController);
       syncController.setPlaying(channelId, true);
+      syncController.setHostUserId(channelId, 7);
 
       const invoker = makeInvoker();
       const result = await ctx.commands.execute("vid-watch", invoker, { query: "test" });
 
-      expect(String(result)).toContain("already playing");
-      expect(queueManager.getState(channelId).size).toBe(0);
+      expect(String(result)).toContain("queue");
+      // The running playback and its host stay untouched.
+      expect(syncController.getHostUserId(channelId)).toBe(7);
+      expect(syncController.isPlaying(channelId)).toBe(true);
     });
   });
 
@@ -298,6 +304,26 @@ describe("Commands", () => {
       expect(resumedChannelId).toBe(channelId);
     });
 
+    it("[REQ-009] should remember a pause that was requested while the video is still loading", async () => {
+      // Regression for issue #9: during resolving/downloading there are no
+      // producers yet, so the command used to throw "no active stream
+      // resources found" although the user did nothing wrong.
+      const loadingControl = {
+        ...streamControl,
+        isActive: (id: number) => id === channelId,
+        pauseChannelStream: () => false,
+      };
+
+      registerPauseCommand(ctx as never, syncController, loadingControl as never);
+      syncController.setPlaying(channelId, true);
+
+      const invoker = makeInvoker();
+      const result = await ctx.commands.execute("vid-pause", invoker, {});
+
+      expect(String(result)).toContain("as soon as the video starts");
+      expect(syncController.isPaused(channelId)).toBe(true);
+    });
+
     it("[REQ-013] should pause when stream is active even if sync state is false", async () => {
       const streamControlWithActive = {
         ...streamControl,
@@ -319,6 +345,25 @@ describe("Commands", () => {
   // --- REQ-034: /resume command ---
 
   describe("/resume", () => {
+    it("[REQ-009] should clear a remembered pause when there is nothing to resume yet", async () => {
+      // Symmetric to the pause-while-loading case: the flag must not stick.
+      const loadingControl = {
+        ...streamControl,
+        isActive: (id: number) => id === channelId,
+        resumeChannelStream: () => false,
+      };
+
+      registerResumeCommand(ctx as never, syncController, loadingControl as never);
+      syncController.setPlaying(channelId, true);
+      syncController.setPaused(channelId, true);
+
+      const invoker = makeInvoker();
+      const result = await ctx.commands.execute("vid-resume", invoker, {});
+
+      expect(String(result)).toContain("when the video is ready");
+      expect(syncController.isPaused(channelId)).toBe(false);
+    });
+
     it("[REQ-034] should register the resume command", () => {
       registerResumeCommand(ctx as never, syncController, streamControl);
       expect(ctx.commands.registered.has("vid-resume")).toBe(true);
@@ -365,6 +410,17 @@ describe("Commands", () => {
       expect(syncController.getVolume(channelId)).toBe(75);
     });
 
+    it("[REQ-012] should report the current level when no level is given", async () => {
+      registerVolumeCommand(ctx as never, syncController);
+      const invoker = makeInvoker();
+
+      await ctx.commands.execute("vid-volume", invoker, { level: 42 });
+      const answer = await ctx.commands.execute("vid-volume", invoker, {});
+
+      expect(String(answer)).toContain("42%");
+      expect(syncController.getVolume(channelId)).toBe(42);
+    });
+
     it("[REQ-012] should reject invalid volume levels", async () => {
       registerVolumeCommand(ctx as never, syncController);
       const invoker = makeInvoker();
@@ -387,13 +443,35 @@ describe("Commands", () => {
       expect(ctx.commands.registered.has("vid-debug-cache")).toBe(true);
     });
 
-    it("[REQ-033] should reject when debug mode is disabled", async () => {
+    it("[REQ-033] should list cached files without a debugMode gate", async () => {
+      // SDK 2: no plugin-side debug setting anymore; the command lists the
+      // cache directory whenever it exists.
+      const cacheDir = path.join(process.env.HOME ?? "", ".config", "sharkord", "vid-with-friends-cache");
+      mkdirSync(cacheDir, { recursive: true });
+      writeFileSync(path.join(cacheDir, "yt-dlp-video-test-1.bin"), "cache");
+
       registerDebugCacheCommand(ctx as never);
       const invoker = makeInvoker();
 
-      await expect(
-        ctx.commands.execute("vid-debug-cache", invoker, {})
-      ).rejects.toThrow("Debug Output is disabled");
+      const result = (await ctx.commands.execute("vid-debug-cache", invoker, {})) as { response: string };
+      expect(result.response).toContain("yt-dlp-video-test-1.bin");
+    });
+
+    it("[REQ-033] should reject when the cache directory does not exist", async () => {
+      const emptyHome = mkdtempSync(path.join(osTmpdir(), "vid-cache-"));
+      const previousHome = process.env.HOME;
+      process.env.HOME = emptyHome;
+      try {
+        registerDebugCacheCommand(ctx as never);
+        const invoker = makeInvoker();
+
+        await expect(
+          ctx.commands.execute("vid-debug-cache", invoker, {})
+        ).rejects.toThrow("Cache directory not found");
+      } finally {
+        process.env.HOME = previousHome;
+        rmSync(emptyHome, { recursive: true, force: true });
+      }
     });
   });
 });

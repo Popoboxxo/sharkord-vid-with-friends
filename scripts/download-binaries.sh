@@ -19,6 +19,12 @@ mkdir -p /tmp/ffmpeg-extract
 tar -xf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg-extract --strip-components=1
 cp /tmp/ffmpeg-extract/ffmpeg "$BIN_DIR/ffmpeg"
 chmod +x "$BIN_DIR/ffmpeg"
+# ffprobe is needed to derive the video producer's profile-level-id from the
+# real bitstream (src/stream/h264-probe.ts). Same static tarball ships it.
+if [ -f /tmp/ffmpeg-extract/ffprobe ]; then
+  cp /tmp/ffmpeg-extract/ffprobe "$BIN_DIR/ffprobe"
+  chmod +x "$BIN_DIR/ffprobe"
+fi
 rm -rf /tmp/ffmpeg.tar.xz /tmp/ffmpeg-extract
 
 echo "Done! Binaries in $BIN_DIR:"
