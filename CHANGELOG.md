@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-22
+
+### Fixed
+
+- **Pause/resume reach a pipeline that is still preparing**: the processes of a
+  start are recorded as soon as each track spawns (`setPendingProcess`), so
+  pause/resume freeze and continue them before the stream is registered as
+  active; the registered stream re-applies a pending pause. Before, pause only
+  answered "will be paused as soon as the video starts" and playback kept
+  running until both tracks were ready.
+- **No second pipeline for seek + volume**: `applyVolumeLive` skips while a
+  restart is in flight or started less than 3 s ago (the seek restart already
+  reads the new volume).
+- **Direct-HLS items download once**: when `audioUrl === streamUrl` the audio
+  track reuses the video temp file and waits for the video download to complete
+  instead of downloading the whole video a second time (measured 571 MB extra,
+  ~40 s start). The sync gate timeout rises to 60 s for that case and is
+  released if a track fails.
+- Harness/SPEC updated to the current commands and status fields
+  (`hero-set-me/-reset-me/-files/-list`, `castmate-status`, `vid-remove`
+  position 2), version expectations come from `EXPECTED_JSON`, video source
+  from `VID_URL`.
+
 ## [0.5.8] - 2026-12-22
 
 ### Fixed

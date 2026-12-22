@@ -30,6 +30,8 @@ const ORPHAN_MIN_AGE_MS = 10 * 60 * 1000;
 
 export class StreamManager {
   private readonly activeStreams = new Map<number, ChannelStreamResources>();
+  /** Processes of starts still in preparation (see setPendingProcess). */
+  private readonly pendingProcesses = new Map<number, { videoProcess?: ChannelStreamResources["videoProcess"]; audioProcess?: ChannelStreamResources["audioProcess"] }>();
   private readonly watchdog = new StreamWatchdog();
 
   /** Generate a random SSRC value for RTP. (REQ-003) */
@@ -45,6 +47,24 @@ export class StreamManager {
   /** Register active stream resources for a channel. (REQ-015) */
   setActive(channelId: number, resources: ChannelStreamResources): void {
     this.activeStreams.set(channelId, resources);
+  }
+
+  /**
+   * Record a process of a start that is still in preparation (no active
+   * resources yet). Lets pause/resume reach a pipeline that is already
+   * running while the partner track is still waiting for its download.
+   */
+  setPendingProcess(channelId: number, kind: "video" | "audio", process: ChannelStreamResources["videoProcess"]): void {
+    if (!process) return;
+    const entry = this.pendingProcesses.get(channelId) ?? {};
+    if (kind === "video") entry.videoProcess = process;
+    else entry.audioProcess = process;
+    this.pendingProcesses.set(channelId, entry);
+  }
+
+  /** Drop the preparation processes once the stream is active or gone. */
+  clearPendingProcesses(channelId: number): void {
+    this.pendingProcesses.delete(channelId);
   }
 
   /** Get active stream resources for a channel. */
@@ -70,30 +90,39 @@ export class StreamManager {
    */
   pauseChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
-    if (!resources) return false;
-    try {
-      resources.audioProducer.pause?.();
-      resources.videoProducer.pause?.();
-    } catch { /* ignore */ }
-    this.signalProcess(resources.videoProcess, "SIGSTOP");
-    this.signalProcess(resources.audioProcess, "SIGSTOP");
+    const pending = this.pendingProcesses.get(channelId);
+    if (!resources && !pending) return false;
+    if (resources) {
+      try {
+        resources.audioProducer.pause?.();
+        resources.videoProducer.pause?.();
+      } catch { /* ignore */ }
+    }
+    // A pipeline that is still preparing has processes but no producers yet:
+    // freezing the processes is enough, the start path re-applies the pause
+    // when it registers the active stream.
+    this.signalProcess(resources?.videoProcess ?? pending?.videoProcess, "SIGSTOP");
+    this.signalProcess(resources?.audioProcess ?? pending?.audioProcess, "SIGSTOP");
     return true;
   }
 
   /** Resume paused RTP stream for a channel (REQ-013). */
   resumeChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
-    if (!resources) return false;
-    this.signalProcess(resources.videoProcess, "SIGCONT");
-    this.signalProcess(resources.audioProcess, "SIGCONT");
-    try {
-      resources.audioProducer.resume?.();
-      resources.videoProducer.resume?.();
-    } catch { /* ignore */ }
+    const pending = this.pendingProcesses.get(channelId);
+    if (!resources && !pending) return false;
+    this.signalProcess(resources?.videoProcess ?? pending?.videoProcess, "SIGCONT");
+    this.signalProcess(resources?.audioProcess ?? pending?.audioProcess, "SIGCONT");
+    if (resources) {
+      try {
+        resources.audioProducer.resume?.();
+        resources.videoProducer.resume?.();
+      } catch { /* ignore */ }
+    }
     return true;
   }
 
-  private signalProcess(process: ChannelStreamResources["videoProcess"], signal: "SIGSTOP" | "SIGCONT"): void {
+  private signalProcess(process: ChannelStreamResources["videoProcess"] | undefined, signal: "SIGSTOP" | "SIGCONT"): void {
     try {
       process?.process?.kill?.(signal);
     } catch { /* process may already be gone */ }
@@ -252,6 +281,7 @@ export class StreamManager {
    */
   cleanup(channelId: number): void {
     this.watchdog.stop(channelId);
+    this.pendingProcesses.delete(channelId);
 
     const resources = this.activeStreams.get(channelId);
     if (resources) {
