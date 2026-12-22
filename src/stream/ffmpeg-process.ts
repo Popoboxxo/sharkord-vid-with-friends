@@ -174,7 +174,14 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   throwIfCancelled(signal);
 
   const useRealtimeReading = true;
-  const ffmpegInput = sharedInput ?? (useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath));
+  // The download may have completed (exit 0) and been moved into the
+  // completed-cache while this track was still waiting for its start signal.
+  // The temp path from the start is then gone; read the cached copy instead.
+  const completedPath = !sharedInput && !cachedInput && tempFilePath && !existsSync(tempFilePath)
+    ? lookupCompletedDownload(cacheKey)
+    : null;
+  const ffmpegInput = sharedInput
+    ?? (useDirectVideoInput ? sourceUrl : (cachedInput ?? completedPath ?? tempFilePath));
   if (!ffmpegInput) {
     cleanup();
     throw new Error(`${tag}: missing ffmpeg input`);
