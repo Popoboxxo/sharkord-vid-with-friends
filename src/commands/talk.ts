@@ -22,6 +22,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -40,6 +41,7 @@ export const registerTalkCommand = (ctx: PluginContextLike, deps: TalkCommandDep
 
   ctx.commands.register<{ seconds: number }>({
     name: "vid-talk",
+    ephemeral: false,
     description:
       "Plauderpause: pausiert das Video für X Sekunden und setzt danach automatisch fort",
     args: [

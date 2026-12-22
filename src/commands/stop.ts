@@ -14,6 +14,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -26,6 +27,7 @@ export const registerStopCommand = (
 ): void => {
   ctx.commands.register({
     name: "vid-stop",
+    ephemeral: false,
     description: "Stop the current video and clear the queue",
     executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;

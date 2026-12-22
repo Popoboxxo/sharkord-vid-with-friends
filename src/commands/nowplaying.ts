@@ -12,6 +12,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -23,6 +24,7 @@ export const registerNowPlayingCommand = (
 ): void => {
   ctx.commands.register({
     name: "vid-nowplaying",
+    ephemeral: false,
     description: "Show the currently playing video",
     executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;

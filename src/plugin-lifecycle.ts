@@ -262,8 +262,8 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   // Settings-Tab statt eine Datei auf dem Stack zu ersetzen).
   {
     const applied = applyCookiesSetting(resolveEffectiveSettings(ctx).youtubeCookies);
-    if (!applied.ok) ctx.logger.error(`[Vid With Friends] YouTube-Cookies aus den Einstellungen ungueltig: ${applied.error}`);
-    else if (applied.entries > 0) ctx.logger.log(`[Vid With Friends] YouTube-Cookies aus den Einstellungen aktiv (${applied.entries} Eintraege)`);
+    if (!applied.ok) ctx.logger.error(`[sharkord-vid-with-friends] YouTube-Cookies aus den Einstellungen ungueltig: ${applied.error}`);
+    else if (applied.entries > 0) ctx.logger.log(`[sharkord-vid-with-friends] YouTube-Cookies aus den Einstellungen aktiv (${applied.entries} Eintraege)`);
   }
   setFfmpegPathOverride(resolveEffectiveSettings(ctx).ffmpegPath);
   // REQ-018-C: the configured default volume applies to channels that have not
@@ -396,8 +396,8 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     if (overrides.ffmpegPath !== undefined) setFfmpegPathOverride(overrides.ffmpegPath);
     if (overrides.youtubeCookies !== undefined) {
       const applied = applyCookiesSetting(overrides.youtubeCookies);
-      if (!applied.ok) ctx.logger.error(`[Vid With Friends] YouTube-Cookies aus den Einstellungen ungueltig: ${applied.error}`);
-      else ctx.logger.log(`[Vid With Friends] YouTube-Cookies aktualisiert (${applied.entries} Eintraege)`);
+      if (!applied.ok) ctx.logger.error(`[sharkord-vid-with-friends] YouTube-Cookies aus den Einstellungen ungueltig: ${applied.error}`);
+      else ctx.logger.log(`[sharkord-vid-with-friends] YouTube-Cookies aktualisiert (${applied.entries} Eintraege)`);
     }
     previousSettingsSnapshot = logSettingsSnapshot(ctx, "setting:set", payload, previousSettingsSnapshot);
   });

@@ -13,6 +13,7 @@
  * Referenced by: REQ-002
  */
 import path from "path";
+import { errorMessage } from "../utils/error";
 import { getFfmpegPath } from "./ffmpeg-utils";
 
 export type ProbedVideoProfile = {
@@ -119,7 +120,7 @@ export const probeVideoProfile = async (
     }
     return probed;
   } catch (err) {
-    loggers?.debug?.(`[ffprobe] failed: ${err instanceof Error ? err.message : String(err)}`);
+    loggers?.debug?.(`[ffprobe] failed: ${errorMessage(err)}`);
     return null;
   }
 };
@@ -174,7 +175,7 @@ export const probeHasAudioStream = async (
     }
     return parseFfprobeHasAudio(stdout);
   } catch (err) {
-    loggers?.debug?.(`[ffprobe] audio probe failed: ${err instanceof Error ? err.message : String(err)}`);
+    loggers?.debug?.(`[ffprobe] audio probe failed: ${errorMessage(err)}`);
     return null;
   }
 };

@@ -16,6 +16,7 @@ type PluginContextLike = {
       description?: string;
       requires?: string;
       args?: Array<{ name: string; description?: string; type: "string" | "number"; required?: boolean }>;
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -25,6 +26,7 @@ type PluginContextLike = {
 export const registerCookiesCommand = (ctx: PluginContextLike): void => {
   ctx.commands.register<{ action?: string }>({
     name: "vid-cookies",
+    ephemeral: true,
     description: "Show or clear the YouTube cookies used for playback (admin).",
     requires: ADMIN_PERMISSION,
     args: [

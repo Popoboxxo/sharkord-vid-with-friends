@@ -18,6 +18,7 @@ type PluginContextLike = {
       description?: string;
       requires?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -32,6 +33,7 @@ type PluginContextLike = {
 export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
   ctx.commands.register<Record<string, never>>({
     name: "vid-debug-cache",
+    ephemeral: true,
     description: "List debug cache files (video/audio) for inspection",
     requires: ADMIN_PERMISSION,
     args: [],

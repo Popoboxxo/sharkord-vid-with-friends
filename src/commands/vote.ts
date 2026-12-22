@@ -5,6 +5,7 @@
  */
 
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
+import { errorMessage } from "../utils/error";
 import { formatBallot, type VoteManager } from "../usecases/vote-manager";
 
 type PluginContextLike = {
@@ -13,6 +14,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -31,6 +33,7 @@ export type VoteCommandDeps = {
 export const registerVoteCommand = (ctx: PluginContextLike, deps: VoteCommandDeps): void => {
   ctx.commands.register<VoteCommandArgs>({
     name: "vid-vote",
+    ephemeral: false,
     description:
       "Über das nächste Video abstimmen: /vid-vote <url1> <url2> … startet, /vid-vote <nummer> stimmt ab, /vid-vote cancel bricht ab. Der Gewinner startet automatisch.",
     args: [
@@ -78,7 +81,7 @@ export const registerVoteCommand = (ctx: PluginContextLike, deps: VoteCommandDep
         const endsIn = Math.max(0, Math.round((opened.closesAt - now) / 1000));
         return `${formatBallot(opened)}\nAbstimmung endet in ${endsIn}s.`;
       } catch (err) {
-        return err instanceof Error ? err.message : String(err);
+        return errorMessage(err);
       }
     },
   });
