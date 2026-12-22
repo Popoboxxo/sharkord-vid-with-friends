@@ -61,7 +61,15 @@ const pollForBuffer = async (options: {
 
   for (let i = 0; i < BUFFER_POLL_ITERATIONS; i++) {
     throwIfCancelled(signal);
-    const fileSize = existsSync(tempFilePath) ? Bun.file(tempFilePath).size : 0;
+    const exists = existsSync(tempFilePath);
+    // A completed download is moved into the completed-cache on exit 0; the
+    // temp path is gone then, which is readiness, not a stall.
+    if (state.exitCode === 0 && !exists) {
+      loggers.log(`[${tag}]`, "Download completed and moved to cache, starting ffmpeg...");
+      onReady?.();
+      return true;
+    }
+    const fileSize = exists ? Bun.file(tempFilePath).size : 0;
     if (isReady(streamType, fileSize, minInitialBytes, state.exitCode, completionDeadline)) {
       loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB, download ${state.exitCode === 0 ? "complete" : "running"}), starting ffmpeg...`);
       onReady?.();
