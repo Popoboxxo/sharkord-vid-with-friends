@@ -190,6 +190,18 @@ export const startStream = async (
 
     const phaseCallbackRef: { fn: ((phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void) | null } = { fn: null };
 
+    // Direct-HLS items resolve audioUrl === streamUrl: a separate audio
+    // download would fetch the whole video a second time (measured 571 MB,
+    // ~40 s start). The audio track reuses the video temp file instead and
+    // waits for the video download to complete. The video track hands over
+    // its temp path and download-completion promise as soon as it knows them;
+    // a failed video resolves both so the audio cannot hang.
+    const shareVideoInput = item.audioUrl === item.streamUrl;
+    let resolveVideoTemp!: (path: string | undefined) => void;
+    const videoTempPromise = new Promise<string | undefined>((resolve) => { resolveVideoTemp = resolve; });
+    let resolveVideoDownload!: (code: number | null) => void;
+    const videoDownloadDone = new Promise<number | null>((resolve) => { resolveVideoDownload = resolve; });
+
     const videoPromise = spawnFfmpeg({
       streamType: "video",
       sourceUrl: item.streamUrl,
@@ -215,6 +227,8 @@ export const startStream = async (
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "VIDEO"),
       waitForSyncStartSignal: syncStartSignal,
       startOffsetSeconds,
+      onTempFile: (p) => resolveVideoTemp(p),
+      onDownloadDone: (done) => { void done.then((code) => resolveVideoDownload(code ?? null), () => resolveVideoDownload(null)); },
       onPhaseChange: (phase) => phaseCallbackRef.fn?.(phase),
       onProgressTimeSeconds: (seconds) => {
         sync.videoProgressSeconds = seconds;
@@ -231,11 +245,20 @@ export const startStream = async (
       },
     });
 
+    const releaseSyncGate = (): void => {
+      if (!sync.syncStartReleased) { sync.syncStartReleased = true; sync.resolveSyncStart?.(); }
+    };
+    void videoPromise.then(
+      (proc) => { streamManager.setPendingProcess(channelId, "video", proc); },
+      () => { resolveVideoTemp(undefined); resolveVideoDownload(null); releaseSyncGate(); }
+    );
+
     const audioPromise = spawnFfmpeg({
       streamType: "audio",
       sourceUrl: item.audioUrl,
       youtubeUrl: item.youtubeUrl,
       formatId: item.audioFormatId,
+      ...(shareVideoInput ? { sharedInputFrom: videoTempPromise, sharedDownloadDone: videoDownloadDone } : {}),
       rtpHost: rtpTargetHost,
       rtpPort: (audioTransport as any).tuple?.localPort,
       payloadType: (audioProducer as any).rtpParameters?.codecs?.[0]?.payloadType ?? 111,
@@ -261,6 +284,11 @@ export const startStream = async (
         await handleTrackEnd(ctx, sync, "audio", streamManager, syncController, exitCode);
       },
     });
+
+    void audioPromise.then(
+      (proc) => { streamManager.setPendingProcess(channelId, "audio", proc); },
+      () => { releaseSyncGate(); }
+    );
 
     const results = await Promise.allSettled([videoPromise, audioPromise]);
     const failed = results.find((r) => r.status === "rejected");
@@ -320,6 +348,13 @@ export const startStream = async (
       videoTempFile: ffmpegVideoProc.tempFilePath,
       audioTempFile: ffmpegAudioProc.tempFilePath,
     });
+    streamManager.clearPendingProcesses(channelId);
+    // A pause requested while the pipeline was still preparing froze the
+    // processes; make sure the registered stream carries the same state.
+    if (syncController.isPaused(channelId)) {
+      streamManager.pauseChannelStream(channelId);
+      ctx.logger.log(`[stream:${channelId}] Started paused (the pause was requested while loading)`);
+    }
 
     {
       let lastResyncAt = 0;

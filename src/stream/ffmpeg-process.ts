@@ -32,6 +32,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
     onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
     hlsOutputDir, hlsAudioSource, lowLatency = false,
+    sharedInputFrom, sharedDownloadDone, onTempFile, onDownloadDone,
     loggers, onPhaseChange, onEnd, signal,
   } = options;
 
@@ -54,21 +55,30 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const videoId = extractYouTubeId(youtubeUrl || "");
   const tempExtension = inferTempExtension(streamType, preferredFormatId, progressiveMode);
-  const tempFilePath = useDirectVideoInput
+  // Shared input (audio reuses the video download): no own download, no own
+  // temp file - the input is whatever path the shared promise resolves to.
+  const sharedInput = sharedInputFrom
+    ? ((await raceWithAbort(sharedInputFrom, signal)) ?? null)
+    : null;
+  const tempFilePath = useDirectVideoInput || sharedInput
     ? undefined
     : buildTempFilePath(videoId, streamType, tempExtension);
+  if (tempFilePath) onTempFile?.(tempFilePath);
 
   const cleanup = (): void => cleanupTempFile(tempFilePath, debugEnabled, tag, loggers);
 
   const ytDlpState = createYtDlpState();
+  onDownloadDone?.(ytDlpState.exit as Promise<number | null>);
 
   // A seek (or a live volume change) restarts the pipeline; a completed
   // download from the same item is reused instead of downloading from 0 again.
   const cacheKey = downloadCacheKey(streamType, videoId, preferredFormatId);
-  const cachedInput = useDirectVideoInput ? null : lookupCompletedDownload(cacheKey);
+  const cachedInput = sharedInput || useDirectVideoInput ? null : lookupCompletedDownload(cacheKey);
   const reusedFromCache = cachedInput !== null;
 
-  if (reusedFromCache) {
+  if (sharedInput) {
+    loggers.log(`[${tag}]`, `Reusing shared input: ${path.basename(sharedInput)}`);
+  } else if (reusedFromCache) {
     loggers.log(`[${tag}]`, `Reusing completed download: ${path.basename(cachedInput!)}`);
   } else if (!useDirectVideoInput && tempFilePath) {
     const cacheDir = path.dirname(tempFilePath);
@@ -89,7 +99,17 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   loggers.log(`[${tag}]`, `[RTP Config] PT=${payloadType}, SSRC=${ssrc}, dest=rtp://${rtpHost}:${rtpPort}`);
 
   try {
-    if (reusedFromCache) {
+    if (sharedInput) {
+      // The shared download is the video temp file: wait until yt-dlp finished
+      // writing it, otherwise the audio track would read to the growing EOF.
+      if (sharedDownloadDone) {
+        const sharedCode = await raceWithAbort(sharedDownloadDone, signal);
+        if (sharedCode !== null && sharedCode !== 0 && sharedCode !== 143) {
+          throw new Error(`${tag}: shared download failed — exit ${sharedCode}`);
+        }
+      }
+      notifyReadyForSyncStart?.();
+    } else if (reusedFromCache) {
       notifyReadyForSyncStart?.();
     } else if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
       await waitForCompleteDownload({
@@ -120,14 +140,14 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   if (waitForSyncStartSignal) {
     await raceWithAbort(Promise.race([
       waitForSyncStartSignal,
-      new Promise<void>((resolve) => setTimeout(resolve, 20000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 60000)),
     ]), signal);
     loggers.log(`[${tag}]`, "Synchronized start signal received — spawning ffmpeg");
   }
   throwIfCancelled(signal);
 
   const useRealtimeReading = true;
-  const ffmpegInput = useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath);
+  const ffmpegInput = sharedInput ?? (useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath));
   if (!ffmpegInput) {
     cleanup();
     throw new Error(`${tag}: missing ffmpeg input`);
@@ -161,7 +181,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   // deliberately left in place (that is what makes the next seek cheap).
   return {
     ...spawned,
-    tempFilePath: reusedFromCache ? undefined : tempFilePath,
+    tempFilePath: reusedFromCache || sharedInput ? undefined : tempFilePath,
   };
 };
 

@@ -120,6 +120,18 @@ export type SpawnFfmpegOptions = {
   lowLatency?: boolean;
   /** Aborts download wait / sync-start wait and kills yt-dlp. */
   signal?: AbortSignal;
+  /**
+   * Reuse another track's download instead of downloading again: promise of
+   * the shared input file path (e.g. the video temp file for direct-HLS items
+   * whose audio URL equals the video URL).
+   */
+  sharedInputFrom?: Promise<string | undefined>;
+  /** Completion promise (exit code) of that shared download. */
+  sharedDownloadDone?: Promise<number | null>;
+  /** Receives this track's temp file path right before the download starts. */
+  onTempFile?: (path: string) => void;
+  /** Receives the download completion promise (exit code) of this track. */
+  onDownloadDone?: (done: Promise<number | null>) => void;
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
   /** Called when the ffmpeg process exits; receives its exit code. */

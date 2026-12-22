@@ -18,7 +18,10 @@ import { raceWithAbort, throwIfCancelled } from "./stream-cancelled";
 const INITIAL_BUFFER_TIMEOUT_MS = 90_000;
 const BUFFER_POLL_MS = 100;
 const BUFFER_POLL_ITERATIONS = Math.ceil(INITIAL_BUFFER_TIMEOUT_MS / BUFFER_POLL_MS);
-const SYNC_START_TIMEOUT_MS = 15_000;
+// 15 s was too short when the audio track waits for the shared video download
+// (a direct-HLS item downloads the complete file before the audio track starts:
+// measured 20-40 s for a 600 s video). The timeout only bounds a stuck partner.
+const SYNC_START_TIMEOUT_MS = 60_000;
 
 /**
  * Whether the progressive buffer wait may start ffmpeg.
