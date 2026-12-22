@@ -309,14 +309,20 @@ export class SyncController {
    * The position is set first so progress reported by the new pipeline is
    * added to the seek target.
    */
-  async restartAt(channelId: number, seconds: number): Promise<void> {
+  /**
+   * Restart the current item at `seconds`. Returns false when there is no
+   * current item (queue empty) — callers log that instead of claiming a resync
+   * that never happened.
+   */
+  async restartAt(channelId: number, seconds: number): Promise<boolean> {
     const current = this.queueManager.getCurrent(channelId);
-    if (!current) return;
+    if (!current) return false;
     // Killing the old pipeline fires its end handler; that must not advance the queue.
     this.suppressedEnds.set(channelId, (this.suppressedEnds.get(channelId) ?? 0) + 1);
     this.setPosition(channelId, seconds);
     try {
       await this.startStream(channelId, current, seconds);
+      return true;
     } catch (err) {
       // A failed restart must not leave a suppression behind: the next real
       // end of a stream would be swallowed and auto-advance would stop.

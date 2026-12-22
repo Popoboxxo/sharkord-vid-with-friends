@@ -9,6 +9,7 @@ import {
   buildVideoCodecParams,
   pickH264PayloadType,
   resolveVideoCodecSource,
+  routerHasH264Profile,
 } from "../../src/services/streaming-setup";
 
 const h264Router = (entries: Array<{ pt: number; profileLevelId?: string }>) => ({
@@ -73,15 +74,15 @@ describe("streaming-setup", () => {
 
   describe("buildVideoCodecParams", () => {
     it("[REQ-002] couples the declaration to the pipeline mode", () => {
-      // Transcode without a probed resolution: Baseline 4.0 fallback.
+      // Transcode is pinned to Baseline 3.1 (the router offers 42e01f): the
+      // resolution no longer changes the declaration.
       expect(buildVideoCodecParams({ mode: "transcode" })).toEqual({
         "packetization-mode": 1,
         "level-asymmetry-allowed": 1,
-        "profile-level-id": "42e028",
+        "profile-level-id": "42e01f",
       });
 
-      // Transcode of a 720p source: libx264 baseline emits level 3.1.
-      expect(buildVideoCodecParams({ mode: "transcode", width: 1280, height: 720 })[
+      expect(buildVideoCodecParams({ mode: "transcode", width: 1920, height: 1080 })[
         "profile-level-id"
       ]).toBe("42e01f");
 
@@ -93,7 +94,22 @@ describe("streaming-setup", () => {
     });
 
     it("[REQ-002] defaults to the transcode declaration", () => {
-      expect(buildVideoCodecParams({})["profile-level-id"]).toBe("42e028");
+      expect(buildVideoCodecParams({})["profile-level-id"]).toBe("42e01f");
+    });
+
+    it("[REQ-002] routerHasH264Profile only matches declared profile-level-ids", () => {
+      const router = {
+        rtpCapabilities: {
+          codecs: [
+            { mimeType: "video/H264", preferredPayloadType: 104, parameters: { "profile-level-id": "42e01f" } },
+            { mimeType: "audio/opus", preferredPayloadType: 111 },
+          ],
+        },
+      };
+      expect(routerHasH264Profile(router, "42e01f")).toBe(true);
+      expect(routerHasH264Profile(router, "42E01F")).toBe(true);
+      expect(routerHasH264Profile(router, "640028")).toBe(false);
+      expect(routerHasH264Profile({}, "42e01f")).toBe(false);
     });
   });
 
@@ -108,11 +124,10 @@ describe("streaming-setup", () => {
       expect(buildVideoCodecParams(copy)["profile-level-id"]).toBe("640028");
       expect(logs.some((line) => line.includes("WARNING"))).toBe(true);
 
-      // Transcode with no probed resolution: Baseline 4.0, the encoder's level
-      // for a 1080p source.
+      // Transcode: pinned Baseline 3.1, no resolution involved.
       expect(buildVideoCodecParams(await resolveVideoCodecSource(undefined, "transcode"))[
         "profile-level-id"
-      ]).toBe("42e028");
+      ]).toBe("42e01f");
     });
   });
 });

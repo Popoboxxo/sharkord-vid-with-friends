@@ -758,7 +758,7 @@ describe("viewer HLS output", () => {
     const hls = args.slice(rtp + 1);
     expect(hls).toContain("-map");
     expect(hls[hls.indexOf("-map") + 1]).toBe("0:v:0");
-    expect(hls[hls.indexOf("-map", hls.indexOf("-map") + 1) + 1]).toBe("1:a:0");
+    expect(hls[hls.indexOf("-map", hls.indexOf("-map") + 1) + 1]).toBe("1:a:0?");
     expect(hls).toContain("aac");
     // the room's RTP output stays video-only
     expect(args.slice(0, rtp)).toContain("0:v:0");

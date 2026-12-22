@@ -139,19 +139,19 @@ export const profileLevelIdsMatch = (
 /**
  * `profile-level-id` for the video producer, coupled to the pipeline mode.
  *
- * Transcode mode (libx264, `-profile:v baseline`) declares Baseline at the
- * level libx264 actually emits for the source resolution: the encoder picks
- * the level from resolution/framerate/bitrate (360p→3.0, 720p→3.1,
- * 1080p→4.0), so a fixed 3.1 is wrong for anything above 720p. Copy mode
- * declares what the real bitstream carries.
+ * Transcode mode declares Baseline 3.1: the encoder is pinned to it (`-r 30`,
+ * scale to at most 1280x720, `-level 3.1` in ffmpeg-config.ts), and the router
+ * of the host offers H264 as 42e01f. Declaring a resolution-derived level
+ * (1080p → 42e028) matched no router codec; the producer then fell back to the
+ * router's 42e01f entry while the bitstream carried 4.0, which can make clients
+ * drop the video track. Copy mode declares what the real bitstream carries.
  */
 export const profileLevelIdForMode = (
   mode: "copy" | "transcode",
   source: { profile?: string; level?: string | number; width?: number; height?: number } | undefined
 ): string => {
   if (mode === "transcode") {
-    const levelIdc = baselineLevelIdcForResolution(source?.width, source?.height);
-    return profileLevelId("baseline", levelIdc);
+    return BASELINE_31_PROFILE_LEVEL_ID;
   }
   return profileLevelId(source?.profile, source?.level);
 };

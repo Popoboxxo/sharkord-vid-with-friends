@@ -244,6 +244,16 @@ describe("SyncController", () => {
     expect(syncController.getPosition(channelId)).toBe(12.5);
   });
 
+  it("reports whether a restart actually happened (false when the queue is empty)", async () => {
+    // Empty queue: nothing to restart - the caller must not claim a resync.
+    await expect(syncController.restartAt(channelId, 30)).resolves.toBe(false);
+    expect(mockStartStream.calls).toHaveLength(0);
+
+    queueManager.add(channelId, makeItem({ duration: 300 }));
+    await expect(syncController.restartAt(channelId, 30)).resolves.toBe(true);
+    expect(mockStartStream.calls).toHaveLength(1);
+  });
+
   it("should add progress on top of the seek target after a restart", async () => {
     queueManager.add(channelId, makeItem({ duration: 300 }));
     await syncController.restartAt(channelId, 100);

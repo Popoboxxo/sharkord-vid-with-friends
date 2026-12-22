@@ -97,14 +97,18 @@ describe("h264-profile", () => {
   });
 
   describe("profileLevelIdForMode", () => {
-    it("[REQ-002] transcode mode declares Baseline at the level libx264 emits for the resolution", () => {
-      // Measured with the local ffmpeg: baseline libx264 picks the level from
-      // the frame size (360p→3.0, 720p→3.1, 1080p→4.0).
-      expect(profileLevelIdForMode("transcode", { width: 640, height: 360 })).toBe("42e01e");
-      expect(profileLevelIdForMode("transcode", { width: 1280, height: 720 })).toBe("42e01f");
-      expect(profileLevelIdForMode("transcode", { width: 1920, height: 1080 })).toBe("42e028");
-      // Unknown resolution keeps the documented fallback (High 4.0 source size).
-      expect(profileLevelIdForMode("transcode", undefined)).toBe("42e028");
+    it("[REQ-002] transcode mode declares Baseline 3.1 for every source", () => {
+      // The encoder is pinned to level 3.1 and at most 1280x720@30 (ffmpeg-config),
+      // and the host's router offers 42e01f - a resolution-derived level matched
+      // no router codec and made the producer declare a profile it did not send.
+      for (const source of [
+        { width: 640, height: 360 },
+        { width: 1280, height: 720 },
+        { width: 1920, height: 1080 },
+        undefined,
+      ]) {
+        expect(profileLevelIdForMode("transcode", source)).toBe("42e01f");
+      }
     });
 
     it("[REQ-002] copy mode declares the probed source profile", () => {

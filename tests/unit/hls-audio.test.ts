@@ -52,13 +52,15 @@ describe("viewer HLS: stream mapping", () => {
       expect(hls[0]).toBe("-map");
       expect(hls[1]).toBe("0:v:0");
       expect(hls[2]).toBe("-map");
-      expect(hls[3]).toBe("1:a:0");
+      // optional map: an audio source without an audio stream must not fail ffmpeg
+      expect(hls[3]).toBe("1:a:0?");
       expect(hls[hls.indexOf("-c:a") + 1]).toBe("aac");
     });
 
     it(`${name}: no audio mapping without an audio source`, () => {
       const args = build({ ...base, hlsAudioSource: undefined });
       expect(args).not.toContain("1:a:0");
+      expect(args).not.toContain("1:a:0?");
       expect(args).not.toContain("-c:a");
       expect(args.filter((a) => a === "-i")).toHaveLength(1);
     });
