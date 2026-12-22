@@ -18,6 +18,8 @@ import { registerPauseCommand } from "./commands/pause";
 import { registerResumeCommand } from "./commands/resume";
 import { registerVolumeCommand } from "./commands/volume";
 import { registerCookiesCommand } from "./commands/cookies";
+import { registerInstallDepsCommand } from "./commands/install-deps";
+import { defaultFfmpegSha256, defaultFfmpegUrl, defaultYtDlpSha256, defaultYtDlpUrl } from "./services/dependency-install";
 import { registerDebugCacheCommand } from "./commands/debug_cache";
 import { registerBugReportCommand } from "./commands/bug-report";
 import { registerScheduleCommand } from "./commands/schedule";
@@ -202,6 +204,42 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
         "Cookies fuer yt-dlp direkt in den Einstellungen pflegen statt eine Datei auf dem Server zu ersetzen. Entweder ein Netscape-Export (mehrzeilig oder mit \\n) oder die Cookie-Zeile aus den Browser-DevTools ('name=value; anderes=value') - wird automatisch nach Netscape fuer .youtube.com umgewandelt. Leer = aus (dann greift die Datei auf dem Server). /vid-cookies clear loescht die Datei.",
       defaultValue: "",
     },
+    {
+      key: "dependencyInstall",
+      name: "Dependencies installieren (Freigabe)",
+      type: "string",
+      description:
+        'Sicherheitsfreigabe fuer /vid-install-deps: exakt "install" eintragen und den Befehl als Admin ausfuehren. Das Plugin laedt ffmpeg und yt-dlp von den unten hinterlegten URLs, prueft HTTPS, SHA-256 und den Testlauf (-version) und legt sie im Plugin-Datenordner unter bin/ ab. Nach Erfolg wird dieses Feld automatisch geleert.',
+      defaultValue: "",
+    },
+    {
+      key: "ffmpegDownloadUrl",
+      name: "ffmpeg Download-URL (empfohlen)",
+      type: "string",
+      description: "Empfohlene, gepinnte Download-URL fuer ffmpeg (Standard passt zur Plattform des Servers).",
+      defaultValue: defaultFfmpegUrl(),
+    },
+    {
+      key: "ffmpegDownloadSha256",
+      name: "ffmpeg SHA-256",
+      type: "string",
+      description: "Erwartete SHA-256 der ffmpeg-Datei. Nur aendern, wenn du der neuen Quelle vertraust; ohne passenden Hash wird nichts geschrieben.",
+      defaultValue: defaultFfmpegSha256(),
+    },
+    {
+      key: "ytDlpDownloadUrl",
+      name: "yt-dlp Download-URL (empfohlen)",
+      type: "string",
+      description: "Empfohlene, gepinnte Download-URL fuer yt-dlp (Standard passt zur Plattform des Servers).",
+      defaultValue: defaultYtDlpUrl(),
+    },
+    {
+      key: "ytDlpDownloadSha256",
+      name: "yt-dlp SHA-256",
+      type: "string",
+      description: "Erwartete SHA-256 der yt-dlp-Datei. Nur aendern, wenn du der neuen Quelle vertraust; ohne passenden Hash wird nichts geschrieben.",
+      defaultValue: defaultYtDlpSha256(),
+    },
   ] as const);
 
   setSettingsAccessor({ get: (key) => registeredSettings.get(key as never) });
@@ -310,6 +348,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   registerResumeCommand(ctx, sc, sm, cowatch.attribution, userName, cowatch.resume, qm);
   registerVolumeCommand(ctx, sc);
   registerCookiesCommand(ctx as never);
+  registerInstallDepsCommand(ctx as never, registeredSettings as never);
   registerScheduleCommand(ctx, cowatch.schedule);
   registerVoteCommand(ctx, {
     voteManager: cowatch.votes,

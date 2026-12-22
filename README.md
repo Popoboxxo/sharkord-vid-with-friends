@@ -60,6 +60,7 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | `/vid-history` | — | Show the last 10 played videos in the channel. |
 | `/vid-debug-cache` | — | List debug cache files (video/audio) for inspection. |
 | `/vid-bugreport` | `<description>` (string) | Create an anonymized GitHub issue with debug info and logs. |
+| `/vid-install-deps` | — (admin, MANAGE_PLUGINS) | Install ffmpeg and yt-dlp into the plugin data directory. Refuses until the `dependencyInstall` setting contains exactly `install`; checks HTTPS, SHA-256, and a `-version` test run, then clears the gate. Default URLs/checksums are pre-filled in the settings. |
 
 ## Settings
 

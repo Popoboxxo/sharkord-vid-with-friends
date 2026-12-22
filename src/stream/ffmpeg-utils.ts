@@ -24,6 +24,8 @@ const getPluginBinCandidates = (): string[] => {
     ?? (homeDir ? path.join(homeDir, ".config", "sharkord") : "");
 
   const candidates = [
+    // Installed by /vid-install-deps: survives plugin updates (data dir).
+    sharkordDataPath ? path.join(sharkordDataPath, "plugin-data", "sharkord-vid-with-friends", "bin") : "",
     path.join(__dirname, "bin"),
     sharkordDataPath ? path.join(sharkordDataPath, "plugins", "sharkord-vid-with-friends", "bin") : "",
     "/home/bun/.config/sharkord/plugins/sharkord-vid-with-friends/bin",

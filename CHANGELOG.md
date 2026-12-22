@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-22
+
+### Added
+
+- **Self-install for ffmpeg and yt-dlp (`/vid-install-deps`)**: new settings
+  - `dependencyInstall` — safety gate: enter exactly `install` (the command
+    refuses to download while it is empty and clears the field after success),
+  - `ffmpegDownloadUrl` / `ffmpegDownloadSha256` and `ytDlpDownloadUrl` /
+    `ytDlpDownloadSha256` — pre-filled with platform-specific, pinned URLs and
+    SHA-256 values (ffmpeg-static b6.1.1, yt-dlp 2026.12.12).
+  The admin command requires MANAGE_PLUGINS and installs both binaries into
+  `<pluginData>/bin` after checks: HTTPS URL, 64-hex SHA-256, size limit,
+  SHA-256 match (nothing is written on mismatch), executable test run
+  (`-version`), atomic temp-file+rename with 0755. Already-correct binaries
+  are skipped. The binary lookups now check `<pluginData>/bin` first, so the
+  installed files survive plugin updates (env overrides `FFMPEG_PATH` /
+  `YT_DLP_PATH` and PATH still apply as fallback/override).
+
 ## [0.5.11] - 2026-12-22
 
 ### Added
