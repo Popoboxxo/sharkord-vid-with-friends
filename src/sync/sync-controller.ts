@@ -81,6 +81,11 @@ export class SyncController {
   /** Says whether restarting this channel's pipeline is cheap (cached download). */
   private restartCheapCheck: ((channelId: number) => boolean) | null = null;
   private readonly lastVolumeApplyAt = new Map<number, number>();
+  /** A restart (seek/resync/volume) is running for this channel right now. */
+  private readonly restartInFlight = new Map<number, boolean>();
+  /** Last restart start per channel: a volume change right after a seek must
+   * not launch a second pipeline (the seek restart already reads the volume). */
+  private readonly lastRestartAt = new Map<number, number>();
   /** Pending end-of-stream events to swallow, per channel (a seek kills the old pipeline). */
   private readonly suppressedEnds = new Map<number, number>();
   /** Optional observers of pipeline progress (resume positions, UI pushes). */
@@ -119,6 +124,10 @@ export class SyncController {
   applyVolumeLive(channelId: number): boolean {
     if (!this.isPlaying(channelId) || this.isPaused(channelId)) return false;
     if (!this.seekHandler || !this.restartCheapCheck?.(channelId)) return false;
+    // Seek + volume back to back: the restart in flight already reads the new
+    // volume, a second restart would spawn a second pipeline for a moment.
+    if (this.restartInFlight.get(channelId)) return false;
+    if (Date.now() - (this.lastRestartAt.get(channelId) ?? 0) < 3000) return false;
     const position = this.getPosition(channelId);
     if (position <= 1) return false;
     const now = Date.now();
@@ -309,20 +318,30 @@ export class SyncController {
    * The position is set first so progress reported by the new pipeline is
    * added to the seek target.
    */
-  async restartAt(channelId: number, seconds: number): Promise<void> {
+  /**
+   * Restart the current item at `seconds`. Returns false when there is no
+   * current item (queue empty) — callers log that instead of claiming a resync
+   * that never happened.
+   */
+  async restartAt(channelId: number, seconds: number): Promise<boolean> {
     const current = this.queueManager.getCurrent(channelId);
-    if (!current) return;
+    if (!current) return false;
     // Killing the old pipeline fires its end handler; that must not advance the queue.
     this.suppressedEnds.set(channelId, (this.suppressedEnds.get(channelId) ?? 0) + 1);
     this.setPosition(channelId, seconds);
+    this.lastRestartAt.set(channelId, Date.now());
+    this.restartInFlight.set(channelId, true);
     try {
       await this.startStream(channelId, current, seconds);
+      return true;
     } catch (err) {
       // A failed restart must not leave a suppression behind: the next real
       // end of a stream would be swallowed and auto-advance would stop.
       const pending = this.suppressedEnds.get(channelId) ?? 0;
       if (pending > 0) this.suppressedEnds.set(channelId, pending - 1);
       throw err;
+    } finally {
+      this.restartInFlight.delete(channelId);
     }
   }
 

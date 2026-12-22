@@ -18,7 +18,10 @@ import { raceWithAbort, throwIfCancelled } from "./stream-cancelled";
 const INITIAL_BUFFER_TIMEOUT_MS = 90_000;
 const BUFFER_POLL_MS = 100;
 const BUFFER_POLL_ITERATIONS = Math.ceil(INITIAL_BUFFER_TIMEOUT_MS / BUFFER_POLL_MS);
-const SYNC_START_TIMEOUT_MS = 15_000;
+// 15 s was too short when the audio track waits for the shared video download
+// (a direct-HLS item downloads the complete file before the audio track starts:
+// measured 20-40 s for a 600 s video). The timeout only bounds a stuck partner.
+const SYNC_START_TIMEOUT_MS = 60_000;
 
 /**
  * Whether the progressive buffer wait may start ffmpeg.
@@ -58,7 +61,15 @@ const pollForBuffer = async (options: {
 
   for (let i = 0; i < BUFFER_POLL_ITERATIONS; i++) {
     throwIfCancelled(signal);
-    const fileSize = existsSync(tempFilePath) ? Bun.file(tempFilePath).size : 0;
+    const exists = existsSync(tempFilePath);
+    // A completed download is moved into the completed-cache on exit 0; the
+    // temp path is gone then, which is readiness, not a stall.
+    if (state.exitCode === 0 && !exists) {
+      loggers.log(`[${tag}]`, "Download completed and moved to cache, starting ffmpeg...");
+      onReady?.();
+      return true;
+    }
+    const fileSize = exists ? Bun.file(tempFilePath).size : 0;
     if (isReady(streamType, fileSize, minInitialBytes, state.exitCode, completionDeadline)) {
       loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB, download ${state.exitCode === 0 ? "complete" : "running"}), starting ffmpeg...`);
       onReady?.();

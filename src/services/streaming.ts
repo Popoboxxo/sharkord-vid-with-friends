@@ -22,6 +22,11 @@ import {
   SYNC_RESYNC_COOLDOWN_MS,
   SYNC_RESYNC_THRESHOLD_MS,
 } from "./streaming-state";
+
+/** Audio progress before a lag reading counts as steady state (encoder warm-up). */
+const SYNC_RESYNC_STEADY_SECONDS = 8;
+/** Consecutive over-threshold ticks required before restarting the pipeline. */
+const SYNC_RESYNC_CONFIRMATIONS = 2;
 import {
   createStreamSyncContext,
   markTrackReady,
@@ -30,7 +35,9 @@ import {
   correctedDelayMs,
   estimateAudioLagMs,
 } from "./streaming-sync";
-import { createMediasoupProducers, resolveVideoCodecSource } from "./streaming-setup";
+import { createMediasoupProducers, resolveVideoCodecSource, routerHasH264Profile } from "./streaming-setup";
+import { profileLevelIdForMode } from "../stream/h264-profile";
+import { probeHasAudioStream } from "../stream/h264-probe";
 import { monitorProducers, scheduleHealthCheck } from "./monitoring";
 import { isStreamCancelled, StreamCancelledError } from "../stream/stream-cancelled";
 import { markHlsEnded, openHlsDir } from "../stream/hls-serving";
@@ -38,8 +45,27 @@ import { markHlsEnded, openHlsDir } from "../stream/hls-serving";
 /** In-flight stream starts per channel (aborted by stop / new start / voice close). */
 const pendingStarts = new Map<number, AbortController>();
 
+/**
+ * Which pipeline is the current one per channel.
+ *
+ * A seek or a resync replaces the pipeline; the replaced ffmpeg processes can
+ * still deliver a progress tick before they die. Those stale ticks were added
+ * to the *new* position base (seek to 30 showed 43 = 30 + last old tick).
+ * Every start and every cancel bumps the token, and progress callbacks only
+ * act while their token is still current.
+ */
+const pipelineTokens = new Map<number, number>();
+
+const bumpPipelineToken = (channelId: number): number => {
+  const token = (pipelineTokens.get(channelId) ?? 0) + 1;
+  pipelineTokens.set(channelId, token);
+  return token;
+};
+
 /** Abort a start that is still resolving, downloading or waiting for sync. */
 export const cancelPendingStart = (channelId: number): void => {
+  // Stale progress of the old pipeline must not touch the position any more.
+  bumpPipelineToken(channelId);
   const controller = pendingStarts.get(channelId);
   if (!controller) return;
   pendingStarts.delete(channelId);
@@ -84,6 +110,7 @@ export const startStream = async (
     ctx.logger.log(`[stream:${channelId}] Starting RTP stream: ${item.title}`);
     // A new start supersedes any start that is still in preparation.
     cancelPendingStart(channelId);
+    const pipelineToken = bumpPipelineToken(channelId);
     const startController = new AbortController();
     pendingStarts.set(channelId, startController);
     const signal = startController.signal;
@@ -116,6 +143,20 @@ export const startStream = async (
       );
       videoPipelineMode = "transcode";
       videoCodec = { mode: "transcode", probed: true };
+    }
+    if (videoPipelineMode === "copy") {
+      // The producer has to name a profile the router actually offers; a
+      // fallback to the router's first H264 entry while the SPS says otherwise
+      // is the documented black-video case. Transcode declares 42e01f, which
+      // matches the host's router.
+      const copyDeclared = profileLevelIdForMode("copy", videoCodec);
+      if (!routerHasH264Profile(router, copyDeclared)) {
+        ctx.logger.error(
+          `[stream:${channelId}] Copy mode: router offers no H264 codec for profile-level-id ${copyDeclared} — falling back to transcode`
+        );
+        videoPipelineMode = "transcode";
+        videoCodec = { mode: "transcode", probed: true };
+      }
     }
 
     if (signal.aborted) throw new StreamCancelledError();
@@ -150,7 +191,36 @@ export const startStream = async (
     // the voice channel hears. dataPath survives updates, the playlist does not.
     const hls = openHlsDir(ctx.dataPath, channelId);
 
+    // The viewer HLS tee takes its audio from a second input. Only feed it a
+    // source that really carries an audio stream: a video-only HLS variant as
+    // audio source made ffmpeg exit with 234 ("Stream map '' matches no
+    // streams") and killed the RTP pipeline with it. A failed or negative
+    // probe costs the viewer HLS its audio, never the stream.
+    let hlsAudioSource: string | undefined;
+    if (hls.dir) {
+      const hasAudio = await probeHasAudioStream(item.audioUrl, loggers);
+      if (hasAudio === true) {
+        hlsAudioSource = item.audioUrl;
+      } else {
+        ctx.logger.log(
+          `[stream:${channelId}] HLS tee: audio source has no audio stream (${hasAudio === false ? "probed" : "probe failed"}) — viewer HLS is video-only`
+        );
+      }
+    }
+
     const phaseCallbackRef: { fn: ((phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void) | null } = { fn: null };
+
+    // Direct-HLS items resolve audioUrl === streamUrl: a separate audio
+    // download would fetch the whole video a second time (measured 571 MB,
+    // ~40 s start). The audio track reuses the video temp file instead and
+    // waits for the video download to complete. The video track hands over
+    // its temp path and download-completion promise as soon as it knows them;
+    // a failed video resolves both so the audio cannot hang.
+    const shareVideoInput = item.audioUrl === item.streamUrl;
+    let resolveVideoTemp!: (path: string | undefined) => void;
+    const videoTempPromise = new Promise<string | undefined>((resolve) => { resolveVideoTemp = resolve; });
+    let resolveVideoDownload!: (code: number | null) => void;
+    const videoDownloadDone = new Promise<number | null>((resolve) => { resolveVideoDownload = resolve; });
 
     const videoPromise = spawnFfmpeg({
       streamType: "video",
@@ -165,7 +235,7 @@ export const startStream = async (
       videoPipelineMode,
       hlsOutputDir: hls.dir,
       // The player needs its own audio: this process runs with `-an`.
-      hlsAudioSource: item.audioUrl,
+      hlsAudioSource,
       // Transcode only; copy mode is bounded by the source GOP (documented in README).
       lowLatency: settings.lowLatency,
       // Debug cache copies are opt-in; with false the downloaded temp files are
@@ -177,8 +247,11 @@ export const startStream = async (
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "VIDEO"),
       waitForSyncStartSignal: syncStartSignal,
       startOffsetSeconds,
+      onTempFile: (p) => resolveVideoTemp(p),
+      onDownloadDone: (done) => { void done.then((code) => resolveVideoDownload(code ?? null), () => resolveVideoDownload(null)); },
       onPhaseChange: (phase) => phaseCallbackRef.fn?.(phase),
       onProgressTimeSeconds: (seconds) => {
+        if (pipelineTokens.get(channelId) !== pipelineToken) return;
         sync.videoProgressSeconds = seconds;
         sync.videoProgressUpdatedAtMs = Date.now();
         syncController.reportProgress(channelId, seconds);
@@ -193,11 +266,20 @@ export const startStream = async (
       },
     });
 
+    const releaseSyncGate = (): void => {
+      if (!sync.syncStartReleased) { sync.syncStartReleased = true; sync.resolveSyncStart?.(); }
+    };
+    void videoPromise.then(
+      (proc) => { streamManager.setPendingProcess(channelId, "video", proc); },
+      () => { resolveVideoTemp(undefined); resolveVideoDownload(null); releaseSyncGate(); }
+    );
+
     const audioPromise = spawnFfmpeg({
       streamType: "audio",
       sourceUrl: item.audioUrl,
       youtubeUrl: item.youtubeUrl,
       formatId: item.audioFormatId,
+      ...(shareVideoInput ? { sharedInputFrom: videoTempPromise, sharedDownloadDone: videoDownloadDone } : {}),
       rtpHost: rtpTargetHost,
       rtpPort: (audioTransport as any).tuple?.localPort,
       payloadType: (audioProducer as any).rtpParameters?.codecs?.[0]?.payloadType ?? 111,
@@ -213,6 +295,7 @@ export const startStream = async (
       waitForSyncStartSignal: syncStartSignal,
       startOffsetSeconds,
       onProgressTimeSeconds: (seconds) => {
+        if (pipelineTokens.get(channelId) !== pipelineToken) return;
         sync.audioProgressSeconds = seconds;
         sync.audioProgressUpdatedAtMs = Date.now();
         collectDriftSample(ctx, sync);
@@ -223,6 +306,11 @@ export const startStream = async (
         await handleTrackEnd(ctx, sync, "audio", streamManager, syncController, exitCode);
       },
     });
+
+    void audioPromise.then(
+      (proc) => { streamManager.setPendingProcess(channelId, "audio", proc); },
+      () => { releaseSyncGate(); }
+    );
 
     const results = await Promise.allSettled([videoPromise, audioPromise]);
     const failed = results.find((r) => r.status === "rejected");
@@ -282,10 +370,18 @@ export const startStream = async (
       videoTempFile: ffmpegVideoProc.tempFilePath,
       audioTempFile: ffmpegAudioProc.tempFilePath,
     });
+    streamManager.clearPendingProcesses(channelId);
+    // A pause requested while the pipeline was still preparing froze the
+    // processes; make sure the registered stream carries the same state.
+    if (syncController.isPaused(channelId)) {
+      streamManager.pauseChannelStream(channelId);
+      ctx.logger.log(`[stream:${channelId}] Started paused (the pause was requested while loading)`);
+    }
 
     {
       let lastResyncAt = 0;
       let resyncing = false;
+      let lagOverCount = 0;
       const avTimer = setInterval(() => {
         if (!streamManager.isActive(channelId)) { clearInterval(avTimer); return; }
 
@@ -296,11 +392,17 @@ export const startStream = async (
           if (!resyncing && Date.now() - lastResyncAt >= SYNC_RESYNC_COOLDOWN_MS) {
             resyncing = true;
             lastResyncAt = Date.now();
+            // Samples of the dead pipeline must not overwrite the delay later.
+            sync.driftAdapted = true;
             const reconnectAt = Math.max(0, syncController.getPosition(channelId));
             ctx.logger.error(
               `[stream:${channelId}] Producer closed — reconnecting at ${Math.round(reconnectAt)}s`
             );
-            void syncController.restartAt(channelId, reconnectAt).catch((err: unknown) => {
+            void syncController.restartAt(channelId, reconnectAt).then((restarted) => {
+              if (!restarted) {
+                ctx.logger.error(`[stream:${channelId}] Reconnect skipped: no current item to restart`);
+              }
+            }).catch((err: unknown) => {
               ctx.logger.error(`[stream:${channelId}] Reconnect failed:`, err);
             });
           }
@@ -318,16 +420,31 @@ export const startStream = async (
         // Live correction: the delay is baked into the audio filter at start,
         // so a large lag can only be fixed by restarting the pipeline at the
         // current position with a corrected delay.
+        //
+        // Startup is not steady state: right after the spawn the audio track
+        // is often ahead by more than a second while the video encoder warms
+        // up, and a single reading there restarted the pipeline seconds after
+        // it had started. Only after the audio has played a few seconds and
+        // two consecutive ticks agree is the lag acted on.
         const position = syncController.getPosition(channelId);
+        const steady = (sync.audioProgressSeconds ?? 0) >= SYNC_RESYNC_STEADY_SECONDS;
+        if (steady && Math.abs(lagMs) >= SYNC_RESYNC_THRESHOLD_MS) {
+          lagOverCount += 1;
+        } else {
+          lagOverCount = 0;
+        }
         if (
           !resyncing &&
           !syncController.isPaused(channelId) &&
           position > 1 &&
-          Math.abs(lagMs) >= SYNC_RESYNC_THRESHOLD_MS &&
+          lagOverCount >= SYNC_RESYNC_CONFIRMATIONS &&
           Date.now() - lastResyncAt >= SYNC_RESYNC_COOLDOWN_MS
         ) {
           resyncing = true;
           lastResyncAt = Date.now();
+          lagOverCount = 0;
+          // The old pipeline's drift samples must not overwrite the delay set here.
+          sync.driftAdapted = true;
           const target = Math.max(
             MIN_AUDIO_DELAY_MS,
             Math.min(MAX_AUDIO_DELAY_MS, Math.round(audioSyncDelayMs - lagMs))
@@ -336,7 +453,11 @@ export const startStream = async (
           ctx.logger.error(
             `[stream:${channelId}] [av-sync] Lag ${lagMs}ms exceeds ${SYNC_RESYNC_THRESHOLD_MS}ms — resyncing at ${Math.round(position)}s with delay ${target}ms`
           );
-          void syncController.restartAt(channelId, position).catch((err: unknown) => {
+          void syncController.restartAt(channelId, position).then((restarted) => {
+            if (!restarted) {
+              ctx.logger.error(`[stream:${channelId}] [av-sync] Resync skipped: no current item to restart`);
+            }
+          }).catch((err: unknown) => {
             ctx.logger.error(`[stream:${channelId}] [av-sync] Resync failed:`, err);
           });
         }

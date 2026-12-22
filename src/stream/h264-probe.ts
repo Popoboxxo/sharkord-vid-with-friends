@@ -123,3 +123,58 @@ export const probeVideoProfile = async (
     return null;
   }
 };
+
+
+/** Args for an audio-stream presence probe. */
+export const buildFfprobeAudioArgs = (inputPath: string, ffprobePath = "ffprobe"): string[] => [
+  ffprobePath,
+  "-v", "error",
+  "-select_streams", "a",
+  "-show_entries", "stream=index",
+  "-of", "csv=p=0",
+  inputPath,
+];
+
+/** True when ffprobe listed at least one audio stream. */
+export const parseFfprobeHasAudio = (stdout: string): boolean => stdout.trim().length > 0;
+
+/**
+ * Whether `inputPath` carries an audio stream.
+ *
+ * Returns `true`/`false`, or `null` when the probe itself failed (network error,
+ * timeout, missing binary) — callers must treat `null` as "do not use it".
+ * Used for the viewer HLS tee, whose audio input has to be a source with an
+ * audio stream; a video-only HLS variant made ffmpeg exit with 234.
+ */
+export const probeHasAudioStream = async (
+  inputPath: string,
+  loggers?: { debug?: (...messages: unknown[]) => void },
+  timeoutMs = 8000
+): Promise<boolean | null> => {
+  const ffprobePath = getFfprobePath();
+  const args = buildFfprobeAudioArgs(inputPath, ffprobePath);
+  try {
+    const proc = Bun.spawn({
+      cmd: args,
+      stdout: "pipe",
+      stderr: "pipe",
+      stdin: "ignore",
+    });
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch { /* already gone */ }
+    }, timeoutMs);
+    const [stdout, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      proc.exited,
+    ]);
+    clearTimeout(timer);
+    if (exitCode !== 0) {
+      loggers?.debug?.(`[ffprobe] audio probe exit ${exitCode}`);
+      return null;
+    }
+    return parseFfprobeHasAudio(stdout);
+  } catch (err) {
+    loggers?.debug?.(`[ffprobe] audio probe failed: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+};

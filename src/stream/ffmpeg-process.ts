@@ -3,7 +3,7 @@
  */
 
 import path from "path";
-import { mkdirSync } from "fs";
+import { existsSync, mkdirSync } from "fs";
 import {
   getFfmpegPath,
   shouldWaitForDownloadComplete,
@@ -17,6 +17,7 @@ import { createYtDlpState, cleanupTempFile, spawnYtDlpDownload } from "./ffmpeg-
 import { waitForCompleteDownload, waitForProgressiveBuffer } from "./ffmpeg-buffer";
 import { launchFfmpegStream } from "./ffmpeg-ffmpeg";
 import { downloadCacheKey, lookupCompletedDownload } from "./download-cache";
+import { probeHasAudioStream } from "./h264-probe";
 import { raceWithAbort, throwIfCancelled } from "./stream-cancelled";
 import type { SpawnFfmpegOptions, SpawnedProcess, FfmpegLoggers } from "./ffmpeg-types";
 
@@ -32,6 +33,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
     onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
     hlsOutputDir, hlsAudioSource, lowLatency = false,
+    sharedInputFrom, sharedDownloadDone, onTempFile, onDownloadDone,
     loggers, onPhaseChange, onEnd, signal,
   } = options;
 
@@ -54,9 +56,44 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const videoId = extractYouTubeId(youtubeUrl || "");
   const tempExtension = inferTempExtension(streamType, preferredFormatId, progressiveMode);
-  const tempFilePath = useDirectVideoInput
+  const ownTempFilePath = useDirectVideoInput
     ? undefined
     : buildTempFilePath(videoId, streamType, tempExtension);
+
+  // Shared input (audio reuses the video download): no own download, no own
+  // temp file - the input is whatever path the shared promise resolves to.
+  // Only valid when that file really carries an audio stream: a direct m3u8
+  // master resolves audioUrl === streamUrl, but yt-dlp's `bv` download can be
+  // a video-only rendition while `ba` picks an audio rendition (measured:
+  // Apple fmp4 master -> video-only file, audio ffmpeg exited 234). So the
+  // shared file is probed, and without an audio stream the audio track falls
+  // back to its own download.
+  let sharedInput = sharedInputFrom
+    ? ((await raceWithAbort(sharedInputFrom, signal)) ?? null)
+    : null;
+  if (sharedInput && sharedDownloadDone) {
+    const sharedCode = await raceWithAbort(sharedDownloadDone, signal);
+    if (sharedCode !== null && sharedCode !== 0 && sharedCode !== 143) {
+      throw new Error(`${tag}: shared download failed — exit ${sharedCode}`);
+    }
+    if (!existsSync(sharedInput)) {
+      // A completed download is moved into the completed-cache on exit 0.
+      const cached = lookupCompletedDownload(downloadCacheKey("video", videoId, preferredFormatId))
+        ?? lookupCompletedDownload(downloadCacheKey("video", videoId, undefined));
+      if (cached) sharedInput = cached;
+    }
+    if (streamType === "audio") {
+      const hasAudio = await probeHasAudioStream(sharedInput, loggers);
+      if (hasAudio !== true) {
+        loggers.log(`[${tag}]`, `Shared input ${path.basename(sharedInput)} has no audio stream — downloading audio separately`);
+        sharedInput = null;
+      }
+    }
+  }
+  const tempFilePath = useDirectVideoInput || sharedInput
+    ? undefined
+    : ownTempFilePath;
+  if (tempFilePath) onTempFile?.(tempFilePath);
 
   const cleanup = (): void => cleanupTempFile(tempFilePath, debugEnabled, tag, loggers);
 
@@ -65,10 +102,12 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   // A seek (or a live volume change) restarts the pipeline; a completed
   // download from the same item is reused instead of downloading from 0 again.
   const cacheKey = downloadCacheKey(streamType, videoId, preferredFormatId);
-  const cachedInput = useDirectVideoInput ? null : lookupCompletedDownload(cacheKey);
+  const cachedInput = sharedInput || useDirectVideoInput ? null : lookupCompletedDownload(cacheKey);
   const reusedFromCache = cachedInput !== null;
 
-  if (reusedFromCache) {
+  if (sharedInput) {
+    loggers.log(`[${tag}]`, `Reusing shared input: ${path.basename(sharedInput)}`);
+  } else if (reusedFromCache) {
     loggers.log(`[${tag}]`, `Reusing completed download: ${path.basename(cachedInput!)}`);
   } else if (!useDirectVideoInput && tempFilePath) {
     const cacheDir = path.dirname(tempFilePath);
@@ -84,12 +123,20 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
     loggers.log(`[Phase] DOWNLOADING — yt-dlp pipe started on temp file: ${path.basename(tempFilePath)}`);
     onPhaseChange?.("DOWNLOADING");
+    // Only now is `exit` a real promise (createYtDlpState starts with null).
+    onDownloadDone?.(ytDlpState.exit as Promise<number | null>);
+  }
+  if (reusedFromCache || sharedInput || useDirectVideoInput || !tempFilePath) {
+    onDownloadDone?.(Promise.resolve(0));
   }
 
   loggers.log(`[${tag}]`, `[RTP Config] PT=${payloadType}, SSRC=${ssrc}, dest=rtp://${rtpHost}:${rtpPort}`);
 
   try {
-    if (reusedFromCache) {
+    if (sharedInput) {
+      loggers.log(`[${tag}]`, `Shared input ready: ${path.basename(sharedInput)}`);
+      notifyReadyForSyncStart?.();
+    } else if (reusedFromCache) {
       notifyReadyForSyncStart?.();
     } else if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
       await waitForCompleteDownload({
@@ -120,14 +167,21 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   if (waitForSyncStartSignal) {
     await raceWithAbort(Promise.race([
       waitForSyncStartSignal,
-      new Promise<void>((resolve) => setTimeout(resolve, 20000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 60000)),
     ]), signal);
     loggers.log(`[${tag}]`, "Synchronized start signal received — spawning ffmpeg");
   }
   throwIfCancelled(signal);
 
   const useRealtimeReading = true;
-  const ffmpegInput = useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath);
+  // The download may have completed (exit 0) and been moved into the
+  // completed-cache while this track was still waiting for its start signal.
+  // The temp path from the start is then gone; read the cached copy instead.
+  const completedPath = !sharedInput && !cachedInput && tempFilePath && !existsSync(tempFilePath)
+    ? lookupCompletedDownload(cacheKey)
+    : null;
+  const ffmpegInput = sharedInput
+    ?? (useDirectVideoInput ? sourceUrl : (cachedInput ?? completedPath ?? tempFilePath));
   if (!ffmpegInput) {
     cleanup();
     throw new Error(`${tag}: missing ffmpeg input`);
@@ -161,7 +215,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   // deliberately left in place (that is what makes the next seek cheap).
   return {
     ...spawned,
-    tempFilePath: reusedFromCache ? undefined : tempFilePath,
+    tempFilePath: reusedFromCache || sharedInput ? undefined : tempFilePath,
   };
 };
 

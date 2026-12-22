@@ -4,6 +4,70 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-22
+
+### Fixed
+
+- **Stale progress of a replaced pipeline no longer moves the position**: a
+  seek to 30 s showed 43 s because the old ffmpeg delivered one more progress
+  tick after the position was set; progress callbacks now only act while
+  their pipeline token is current (every start and every cancel bumps it).
+- **Seek from the keyboard sends whole seconds**: the displayed position is
+  interpolated between polls (20 → 20.001), so ArrowRight sent 25.001; `seekTo`
+  rounds the target (the UI test flaked under load).
+- Harness/SPEC: `/vid-queue` only shows the queue — queueing while playing is
+  `/vid-watch` (REQ-004); the queue check adds via `/vid-watch` and removes the
+  queued position 2.
+
+## [0.5.9] - 2026-12-22
+
+### Fixed
+
+- **Pause/resume reach a pipeline that is still preparing**: the processes of a
+  start are recorded as soon as each track spawns (`setPendingProcess`), so
+  pause/resume freeze and continue them before the stream is registered as
+  active; the registered stream re-applies a pending pause. Before, pause only
+  answered "will be paused as soon as the video starts" and playback kept
+  running until both tracks were ready.
+- **No second pipeline for seek + volume**: `applyVolumeLive` skips while a
+  restart is in flight or started less than 3 s ago (the seek restart already
+  reads the new volume).
+- **Direct-HLS items download once**: when `audioUrl === streamUrl` the audio
+  track reuses the video temp file and waits for the video download to complete
+  instead of downloading the whole video a second time (measured 571 MB extra,
+  ~40 s start). The sync gate timeout rises to 60 s for that case and is
+  released if a track fails.
+- Harness/SPEC updated to the current commands and status fields
+  (`hero-set-me/-reset-me/-files/-list`, `castmate-status`, `vid-remove`
+  position 2), version expectations come from `EXPECTED_JSON`, video source
+  from `VID_URL`.
+
+## [0.5.8] - 2026-12-22
+
+### Fixed
+
+- **Viewer HLS tee no longer kills the RTP stream**: the audio source is probed
+  for an audio stream first (a video-only HLS variant made ffmpeg exit 234 with
+  "Stream map '' matches no streams") and the audio map is optional (`1:a:0?`).
+  A failed probe costs the viewer HLS its audio, never the stream, and the
+  probe also removes the second network read of the same CDN segments.
+- **Live resync can no longer be a silent no-op**: `restartAt` reports whether
+  it restarted (false when the queue has no current item) and the resync logs a
+  skip instead of claiming a restart; the old pipeline's drift samples can no
+  longer overwrite the delay the resync just set.
+- **Resync no longer fires on the first noisy reading**: the lag must be over
+  the threshold for two consecutive 5 s ticks and the audio must have played at
+  least 8 s (the old check restarted the pipeline seconds after start during
+  encoder warm-up).
+- **Transcode declaration matches the router**: transcode mode declares
+  Baseline 3.1 (`42e01f`) again and the encoder is pinned to it (`-level 3.1`,
+  at most 1280x720, `-r 30` on the RTP output). A resolution-derived level
+  (`42e028` for 1080p) matched no router codec; the producer fell back to the
+  router's `42e01f` entry while the bitstream was level 4.0. The caps also cut
+  encoder load (1080p60 transcode could not hold real time on the test box).
+- **Copy mode falls back to transcode** when the probed source profile-level-id
+  is not offered by the router (instead of declaring the router's first entry).
+
 ## [0.5.7] - 2026-12-22
 
 ### Fixed
