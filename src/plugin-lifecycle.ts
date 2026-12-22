@@ -30,8 +30,6 @@ import {
   logSettingsSnapshot,
   resolveEffectiveSettings,
   getSettingValue,
-  toSettingsSnapshot,
-  diffSettingsSnapshot,
   extractRuntimeSettingOverrides,
 } from "./utils/settings";
 import {
@@ -43,11 +41,9 @@ import {
   syncController,
 } from "./utils/plugin-state";
 import { handleVoiceRuntimeClosed } from "./handlers/voice-runtime";
-import { startStream } from "./services/streaming";
+import { startStream, cancelPendingStart } from "./services/streaming";
 import { extractYouTubeId } from "./stream/ffmpeg-utils";
 import { downloadCacheKey, hasCompletedDownload, sweepDownloadCache, clearDownloadCache } from "./stream/download-cache";
-
-let settingsWatcher: ReturnType<typeof setInterval> | null = null;
 
 export const onLoad = async (ctx: PluginContext): Promise<void> => {
   ctx.logger.log(`[${PLUGIN_NAME}] Loading...`);
@@ -70,6 +66,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   // Real end of playback (queue exhausted / skipped last item) tears the
   // pipeline down; the controller only tracks state.
   sc.setStopHandler((channelId) => {
+    cancelPendingStart(channelId);
     sm.cleanup(channelId);
     sweepDownloadCache();
   });
@@ -182,14 +179,8 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     previousSettingsSnapshot = logSettingsSnapshot(ctx, "setting:set", payload, previousSettingsSnapshot);
   });
 
-  if (settingsWatcher) { clearInterval(settingsWatcher); settingsWatcher = null; }
-  settingsWatcher = setInterval(() => {
-    const currentSnapshot = toSettingsSnapshot(resolveEffectiveSettings(ctx));
-    const changes = diffSettingsSnapshot(previousSettingsSnapshot, currentSnapshot);
-    if (changes.length > 0) {
-      previousSettingsSnapshot = logSettingsSnapshot(ctx, "settings:detected", { source: "poll" }, previousSettingsSnapshot);
-    }
-  }, 2000);
+  // No polling: the SDK 2 `setting:set` event carries { key, value } for every
+  // change, and the handler above already applies and logs it.
 
   ctx.events.on("voice:runtime_closed", handleVoiceRuntimeClosed(ctx));
 
@@ -201,8 +192,6 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
 
   setSettingsAccessor(null);
   setRuntimeSettingsOverrides({});
-
-  if (settingsWatcher) { clearInterval(settingsWatcher); settingsWatcher = null; }
 
   streamManager.cleanupAll();
   syncController.cleanupAll();

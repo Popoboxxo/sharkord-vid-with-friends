@@ -90,6 +90,7 @@ export function spawnYtDlpDownload(
     videoId: string;
     loggers: FfmpegLoggers;
     tag: string;
+    signal?: AbortSignal;
   }
 ): void {
   const {
@@ -136,6 +137,14 @@ export function spawnYtDlpDownload(
     stdin: "ignore",
   });
   state.exit = state.proc.exited;
+
+  if (options.signal) {
+    const killOnAbort = () => {
+      try { state.proc?.kill("SIGTERM"); } catch { /* already gone */ }
+    };
+    if (options.signal.aborted) killOnAbort();
+    else options.signal.addEventListener("abort", killOnAbort, { once: true });
+  }
 
   loggers.debug(`[${tag}]`, `[yt-dlp] Process started (PID: ${state.proc.pid})`);
 

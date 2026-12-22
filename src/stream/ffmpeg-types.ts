@@ -96,6 +96,8 @@ export type SpawnFfmpegOptions = {
   startOffsetSeconds?: number;
   /** Video pipeline: `copy` forwards the source H.264, `transcode` re-encodes. */
   videoPipelineMode?: "copy" | "transcode";
+  /** Aborts download wait / sync-start wait and kills yt-dlp. */
+  signal?: AbortSignal;
   loggers: FfmpegLoggers;
   onPhaseChange?: (phase: "DOWNLOADING" | "BUFFERING" | "STREAMING") => void;
   /** Called when the ffmpeg process exits; receives its exit code. */

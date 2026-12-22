@@ -3,6 +3,7 @@
  */
 import type { PluginContext } from "@sharkord/plugin-sdk";
 import { streamManager, syncController, queueManager } from "../utils/plugin-state";
+import { cancelPendingStart } from "../services/streaming";
 
 /**
  * Handle voice:runtime_closed — clean up ALL resources for that channel. (REQ-016)
@@ -18,6 +19,7 @@ export const handleVoiceRuntimeClosed = (ctx: Pick<PluginContext, "logger">) => 
 
     ctx.logger.log(`[lifecycle] Voice runtime closed for channel ${channelId}, cleaning up...`);
 
+    cancelPendingStart(channelId);
     streamManager.cleanup(channelId);
     streamManager.sweepOrphanedTempFiles();
     syncController.cleanupChannel(channelId);

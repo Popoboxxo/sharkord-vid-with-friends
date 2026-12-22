@@ -31,7 +31,19 @@ import {
   estimateAudioLagMs,
 } from "./streaming-sync";
 import { createMediasoupProducers, resolveVideoCodecSource } from "./streaming-setup";
+import { isStreamCancelled, StreamCancelledError } from "../stream/stream-cancelled";
 import { monitorProducers, scheduleHealthCheck } from "./monitoring";
+
+/** In-flight stream starts per channel (aborted by stop / new start / voice close). */
+const pendingStarts = new Map<number, AbortController>();
+
+/** Abort a start that is still resolving, downloading or waiting for sync. */
+export const cancelPendingStart = (channelId: number): void => {
+  const controller = pendingStarts.get(channelId);
+  if (!controller) return;
+  pendingStarts.delete(channelId);
+  controller.abort();
+};
 
 /** Watchdog retries per channel, kept across the restarts they cause. */
 const watchdogRetriesByChannel = new Map<number, { count: number; at: number }>();
@@ -69,6 +81,11 @@ export const startStream = async (
     };
 
     ctx.logger.log(`[stream:${channelId}] Starting RTP stream: ${item.title}`);
+    // A new start supersedes any start that is still in preparation.
+    cancelPendingStart(channelId);
+    const startController = new AbortController();
+    pendingStarts.set(channelId, startController);
+    const signal = startController.signal;
     streamManager.cleanup(channelId);
 
     const voiceActions = resolveVoiceActions(ctx);
@@ -101,6 +118,8 @@ export const startStream = async (
       videoCodec = { mode: "transcode", profile: "baseline", level: 31, probed: true };
     }
 
+    if (signal.aborted) throw new StreamCancelledError();
+
     const {
       audioTransport,
       videoTransport,
@@ -110,6 +129,8 @@ export const startStream = async (
       videoPayloadType,
       audioPayloadType,
     } = await createMediasoupProducers(ctx, channelId, router, ip, announcedAddress, videoCodec);
+
+    if (signal.aborted) throw new StreamCancelledError();
 
     const volume = syncController.getVolume(channelId);
     const normalizedVolume = normalizeVolume(volume);
@@ -150,6 +171,7 @@ export const startStream = async (
       debugEnabled: false,
       waitForDownloadComplete: fullDownloadMode,
       expectedDurationSeconds: item.duration,
+      signal,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "VIDEO"),
       waitForSyncStartSignal: syncStartSignal,
       startOffsetSeconds,
@@ -182,6 +204,7 @@ export const startStream = async (
       debugEnabled: false,
       waitForDownloadComplete: fullDownloadMode,
       expectedDurationSeconds: item.duration,
+      signal,
       notifyReadyForSyncStart: () => markTrackReady(ctx, sync, "AUDIO"),
       waitForSyncStartSignal: syncStartSignal,
       startOffsetSeconds,
@@ -207,6 +230,14 @@ export const startStream = async (
       throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
     }
 
+    if (signal.aborted) {
+      // Cancelled right as both pipelines came up: do not register the stream.
+      for (const r of results) {
+        if (r.status === "fulfilled") { try { r.value.kill(); } catch { /* */ } }
+      }
+      throw new StreamCancelledError();
+    }
+
     const ffmpegVideoProc = (results[0] as PromiseFulfilledResult<SpawnedProcess>).value;
     const ffmpegAudioProc = (results[1] as PromiseFulfilledResult<SpawnedProcess>).value;
     sync.ffmpegVideoProcRef = ffmpegVideoProc;
@@ -226,6 +257,8 @@ export const startStream = async (
       const title = phase === "BUFFERING" ? `⏸ Wird gepuffert… — ${item.title}` : item.title;
       try { streamHandle.update({ title }); } catch { /* */ }
     };
+
+    if (pendingStarts.get(channelId) === startController) pendingStarts.delete(channelId);
 
     streamManager.setActive(channelId, {
       audioTransport: audioTransport as any,
@@ -340,8 +373,16 @@ export const startStream = async (
     }, 30_000);
 
   } catch (error) {
+    if (isStreamCancelled(error)) {
+      // Deliberate cancel (stop / new start / voice closed): nothing to report.
+      ctx.logger.log(`[stream:${channelId}] Start cancelled during preparation`);
+      pendingStarts.delete(channelId);
+      streamManager.cleanup(channelId);
+      return;
+    }
     const msg = error instanceof Error ? error.message : String(error);
     ctx.logger.error(`[startStream] FATAL ERROR for channel ${channelId}:`, msg);
+    pendingStarts.delete(channelId);
     streamManager.cleanup(channelId);
     syncController.setPlaying(channelId, false);
     syncController.setHostUserId(channelId, null);

@@ -17,6 +17,7 @@ import { createYtDlpState, cleanupTempFile, spawnYtDlpDownload } from "./ffmpeg-
 import { waitForCompleteDownload, waitForProgressiveBuffer } from "./ffmpeg-buffer";
 import { launchFfmpegStream } from "./ffmpeg-ffmpeg";
 import { downloadCacheKey, lookupCompletedDownload } from "./download-cache";
+import { raceWithAbort, throwIfCancelled, StreamCancelledError } from "./stream-cancelled";
 import type { SpawnFfmpegOptions, SpawnedProcess, FfmpegLoggers } from "./ffmpeg-types";
 
 /**
@@ -30,8 +31,10 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     volume = 1, syncDelayMs = 0, debugEnabled = false, waitForDownloadComplete,
     expectedDurationSeconds, waitForSyncStartSignal, notifyReadyForSyncStart,
     onProgressTimeSeconds, startOffsetSeconds, videoPipelineMode = "transcode",
-    loggers, onPhaseChange, onEnd,
+    loggers, onPhaseChange, onEnd, signal,
   } = options;
+
+  throwIfCancelled(signal);
 
   const ffmpegPath = getFfmpegPath();
   const binDir = path.dirname(ffmpegPath);
@@ -75,7 +78,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
     spawnYtDlpDownload(ytDlpState, {
       ytDlpPath, binDir, sourceUrl, youtubeUrl,
       formatId: preferredFormatId, streamType, debugEnabled,
-      tempFilePath, videoId, loggers, tag,
+      tempFilePath, videoId, loggers, tag, signal,
     });
 
     loggers.log(`[Phase] DOWNLOADING — yt-dlp pipe started on temp file: ${path.basename(tempFilePath)}`);
@@ -84,27 +87,35 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   loggers.log(`[${tag}]`, `[RTP Config] PT=${payloadType}, SSRC=${ssrc}, dest=rtp://${rtpHost}:${rtpPort}`);
 
-  if (reusedFromCache) {
-    notifyReadyForSyncStart?.();
-    if (waitForSyncStartSignal) {
-      await Promise.race([
-        waitForSyncStartSignal,
-        new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
-      ]);
+  try {
+    if (reusedFromCache) {
+      notifyReadyForSyncStart?.();
+      if (waitForSyncStartSignal) {
+        await raceWithAbort(Promise.race([
+          waitForSyncStartSignal,
+          new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+        ]), signal);
+      }
+    } else if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
+      await waitForCompleteDownload({
+        state: ytDlpState, tempFilePath, preferredFormatId,
+        tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
+        cleanup, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, signal,
+      });
+    } else if (!useDirectVideoInput && tempFilePath) {
+      await waitForProgressiveBuffer({
+        state: ytDlpState, tempFilePath, streamType,
+        tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
+        cleanup, onPhaseChange, ytDlpPath, binDir, sourceUrl, youtubeUrl, preferredFormatId, debugEnabled, videoId, signal,
+      });
     }
-  } else if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
-    await waitForCompleteDownload({
-      state: ytDlpState, tempFilePath, preferredFormatId,
-      tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
-      cleanup, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId,
-    });
-  } else if (!useDirectVideoInput && tempFilePath) {
-    await waitForProgressiveBuffer({
-      state: ytDlpState, tempFilePath, streamType,
-      tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
-      cleanup, onPhaseChange, ytDlpPath, binDir, sourceUrl, youtubeUrl, preferredFormatId, debugEnabled, videoId,
-    });
+  } catch (err) {
+    // Cancelled while waiting: stop yt-dlp and drop the partial file.
+    try { ytDlpState.proc?.kill("SIGTERM"); } catch { /* */ }
+    cleanup();
+    throw err instanceof StreamCancelledError ? err : err;
   }
+  throwIfCancelled(signal);
 
   const useRealtimeReading = true;
   const ffmpegInput = useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath);

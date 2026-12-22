@@ -6,6 +6,7 @@ import { existsSync } from "fs";
 import { isInitialBufferReady, shouldRetryWithoutFormatId, shouldRetryWithCdnUrl } from "./ffmpeg-utils";
 import { retryYtDlpWithoutFormatId, retryYtDlpWithCdnUrl, type YtDlpDownloadState } from "./ffmpeg-download";
 import type { FfmpegLoggers } from "./ffmpeg-types";
+import { raceWithAbort, throwIfCancelled } from "./stream-cancelled";
 
 const BUFFER_POLL_INTERVAL_MS = 100;
 const BUFFER_POLL_MAX_ATTEMPTS = 300;
@@ -19,10 +20,12 @@ const pollForBuffer = async (options: {
   tag: string;
   loggers: FfmpegLoggers;
   onReady?: () => void;
+  signal?: AbortSignal;
 }): Promise<boolean> => {
-  const { state, tempFilePath, minInitialBytes, tag, loggers, onReady } = options;
+  const { state, tempFilePath, minInitialBytes, tag, loggers, onReady, signal } = options;
 
   for (let i = 0; i < BUFFER_POLL_MAX_ATTEMPTS; i++) {
+    throwIfCancelled(signal);
     const fileSize = existsSync(tempFilePath) ? Bun.file(tempFilePath).size : 0;
     if (isInitialBufferReady(fileSize, minInitialBytes, state.exitCode)) {
       loggers.log(`[${tag}]`, `Temp file ready (${Math.round(fileSize / 1024)} KB), starting ffmpeg...`);
@@ -43,14 +46,16 @@ const awaitSyncStart = async (options: {
   tag: string;
   loggers: FfmpegLoggers;
   waitForSyncStartSignal?: Promise<void>;
+  signal?: AbortSignal;
 }): Promise<void> => {
-  const { tag, loggers, waitForSyncStartSignal } = options;
+  const { tag, loggers, waitForSyncStartSignal, signal } = options;
   if (!waitForSyncStartSignal) return;
+  throwIfCancelled(signal);
   loggers.log(`[${tag}]`, "Waiting for synchronized track start signal...");
-  const startSyncResult = await Promise.race([
+  const startSyncResult = await raceWithAbort(Promise.race([
     waitForSyncStartSignal.then(() => "ready" as const),
     new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), SYNC_START_TIMEOUT_MS)),
-  ]);
+  ]), signal);
   if (startSyncResult === "timeout") {
     loggers.error(`[${tag}]`, "Synchronized start wait timed out; starting track anyway.");
   }
@@ -72,27 +77,28 @@ export async function waitForCompleteDownload(options: {
   streamType: "video" | "audio";
   debugEnabled: boolean;
   videoId: string;
+  signal?: AbortSignal;
 }): Promise<void> {
   const {
     state, tempFilePath, preferredFormatId, tag, loggers,
     notifyReadyForSyncStart, waitForSyncStartSignal, cleanup,
-    ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId,
+    ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, signal,
   } = options;
 
   loggers.log(`[${tag}]`, "Waiting for full download before starting ffmpeg...");
-  let code = await (state.exit as Promise<number>);
+  let code = await raceWithAbort(state.exit as Promise<number>, signal);
   if (code !== 0 && code !== 143) {
     const shouldRetry = shouldRetryWithoutFormatId(code, state.stderrText, preferredFormatId);
     if (shouldRetry) {
       await retryYtDlpWithoutFormatId(state, { tempFilePath, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, loggers, tag });
-      code = await (state.exit as Promise<number>);
+      code = await raceWithAbort(state.exit as Promise<number>, signal);
     }
   }
   if (code !== 0 && code !== 143) {
     const shouldRetryCdn = shouldRetryWithCdnUrl(code, state.stderrText, sourceUrl, youtubeUrl);
     if (shouldRetryCdn) {
       await retryYtDlpWithCdnUrl(state, { tempFilePath, ytDlpPath, binDir, sourceUrl, streamType, debugEnabled, videoId, loggers, tag });
-      code = await (state.exit as Promise<number>);
+      code = await raceWithAbort(state.exit as Promise<number>, signal);
     }
   }
   if (code !== 0 && code !== 143) {
@@ -103,7 +109,7 @@ export async function waitForCompleteDownload(options: {
   if (notifyReadyForSyncStart) {
     notifyReadyForSyncStart();
   }
-  await awaitSyncStart({ tag, loggers, waitForSyncStartSignal });
+  await awaitSyncStart({ tag, loggers, waitForSyncStartSignal, signal });
 }
 
 export async function waitForProgressiveBuffer(options: {
@@ -123,11 +129,12 @@ export async function waitForProgressiveBuffer(options: {
   preferredFormatId: string | undefined;
   debugEnabled: boolean;
   videoId: string;
+  signal?: AbortSignal;
 }): Promise<void> {
   const {
     state, tempFilePath, streamType, tag, loggers,
     notifyReadyForSyncStart, waitForSyncStartSignal, cleanup, onPhaseChange,
-    ytDlpPath, binDir, sourceUrl, youtubeUrl, preferredFormatId, debugEnabled, videoId,
+    ytDlpPath, binDir, sourceUrl, youtubeUrl, preferredFormatId, debugEnabled, videoId, signal,
   } = options;
 
   const minInitialBytes = streamType === "video" ? 10_000_000 : 100_000;
@@ -135,7 +142,7 @@ export async function waitForProgressiveBuffer(options: {
 
   const retryOptions = { tempFilePath, ytDlpPath, binDir, sourceUrl, youtubeUrl, streamType, debugEnabled, videoId, loggers, tag };
   const bufferOptions = {
-    state, tempFilePath, minInitialBytes, tag, loggers,
+    state, tempFilePath, minInitialBytes, tag, loggers, signal,
     onReady: () => onPhaseChange?.("BUFFERING"),
   };
 
@@ -173,5 +180,5 @@ export async function waitForProgressiveBuffer(options: {
   if (notifyReadyForSyncStart) {
     notifyReadyForSyncStart();
   }
-  await awaitSyncStart({ tag, loggers, waitForSyncStartSignal });
+  await awaitSyncStart({ tag, loggers, waitForSyncStartSignal, signal });
 }

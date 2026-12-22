@@ -13,6 +13,7 @@ import type { QueueManager } from "../queue/queue-manager";
 import type { SyncController } from "../sync/sync-controller";
 import { isYouTubeUrl, resolveVideo } from "../stream/yt-dlp";
 import { redactUrl } from "../utils/log-redact";
+import { notifyPlaybackFailure, type MessageSender } from "./notify";
 
 type PluginContextLike = {
   commands: {
@@ -28,6 +29,8 @@ type PluginContextLike = {
     error: (...args: unknown[]) => void;
     debug: (...args: unknown[]) => void;
   };
+  /** SDK 2: post a plugin message into a channel (absent in old hosts). */
+  messages?: MessageSender;
 };
 
 export const registerPlayCommand = (
@@ -88,6 +91,15 @@ export const registerPlayCommand = (
 
       ctx.logger.log(`[watch] Resolving: ${sourceUrl}`);
 
+      const fail = (reason: string) =>
+        notifyPlaybackFailure({
+          messages: ctx.messages,
+          invoker,
+          label: queryDisplay,
+          reason,
+          logger: ctx.logger,
+        });
+
       // REQ-046/UX: Resolve and stream entirely in background — return immediately so the user
       // gets instant feedback without waiting 5–15s for yt-dlp to resolve the video.
       (async () => {
@@ -104,11 +116,13 @@ export const registerPlayCommand = (
           ctx.logger.debug(`[watch] Audio URL: ${redactUrl(resolved.audioUrl)}`);
         } catch (err) {
           ctx.logger.error(`[watch] Failed to resolve video:`, err);
+          await fail(err instanceof Error ? err.message : String(err));
           return;
         }
 
         if (!resolved.streamUrl) {
           ctx.logger.error(`[watch] No stream URL found for: ${sourceUrl}`);
+          await fail("keine Stream-URL gefunden");
           return;
         }
 
@@ -148,6 +162,7 @@ export const registerPlayCommand = (
           queueManager.remove(channelId, 1);
           syncController.setPlaying(channelId, false);
           syncController.setHostUserId(channelId, null);
+          await fail(errorMsg);
         }
       })();
 

@@ -6,6 +6,19 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Cancel during preparation**: `/vid-stop`, a new start or a closed voice
+  runtime aborts a start that is still resolving, downloading or waiting for
+  the sync signal (AbortSignal through `spawnFfmpeg`, yt-dlp is killed, partial
+  files removed) instead of letting it start afterwards.
+- **Failure message**: a `/vid-watch` resolve or start error is posted into the
+  channel as a plugin reply (HTML-escaped) instead of only being logged.
+- **Temp sweep is per channel**: active streams' temp files are protected and
+  files younger than 10 minutes are left alone, so a stop in one channel no
+  longer deletes another channel's download; cached downloads are untouched.
+- **Settings polling removed**: the 2 s poll for settings changes is gone; the
+  SDK 2 `setting:set` event covers it.
+- **Duplicate producer code removed** from `StreamManager` (transport/producer
+  creation lives only in `services/streaming-setup.ts` now).
 - **Seek reuses the download**: completed downloads are moved to a small cache
   (video + audio per item, up to 6 files, 6 h max age) and reused when the
   pipeline restarts for a seek or live volume change; temp files are now really

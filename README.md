@@ -36,7 +36,8 @@ measured and corrected per stream (see "Synchronisation" below).
 - **Reconnect** is a restart at the current position when a producer closes
   (checked every 5 s) — not an in-place ICE/transport recovery
 - **UI components** poll the server state every 3–5 seconds
-- **Error handling** is minimal — invalid URLs or network issues may cause silent failures
+- A failed `/vid-watch` (resolve or start error) is reported as a plugin message
+  in the channel; there is no retry button in the UI
 
 ## Features
 

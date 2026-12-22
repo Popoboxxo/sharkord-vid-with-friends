@@ -5,23 +5,17 @@
  *
  * Referenced by: REQ-002, REQ-003, REQ-015, REQ-016, REQ-044
  */
-import type {
-  TransportResources,
-  ProducerResources,
-  RouterLike,
-  ChannelStreamResources,
-  VideoCodecSource,
-  VideoPipelineMode,
-} from "../types/stream";
+import type { ChannelStreamResources } from "../types/stream";
 import type { WatchdogOptions } from "./stream-watchdog";
-import { AUDIO_CODEC, VIDEO_CODEC, VIDEO_CODEC_PARAMS } from "../utils/constants";
 import { unlinkSync, existsSync } from "fs";
 import { StreamWatchdog } from "./stream-watchdog";
 import { sweepOrphanedTempFiles } from "../utils/temp-cleanup";
-import { profileLevelIdForMode, profileLevelIdsMatch } from "./h264-profile";
 
 export * from "../types/stream";
 export { StreamWatchdog } from "./stream-watchdog";
+
+/** A temp file younger than this is assumed to belong to a running preparation. */
+const ORPHAN_MIN_AGE_MS = 10 * 60 * 1000;
 
 // ---- StreamManager ----
 
@@ -97,152 +91,6 @@ export class StreamManager {
   }
 
   /**
-   * Create audio and video PlainTransports on a router. (REQ-002)
-   */
-  async createTransports(
-    router: RouterLike,
-    ip: string,
-    announcedAddress: string | undefined
-  ): Promise<TransportResources> {
-    const transportOptions = {
-      listenIp: { ip, announcedIp: announcedAddress },
-      rtcpMux: true,
-      comedia: true,
-      enableSrtp: false,
-    };
-
-    const [audioTransport, videoTransport] = await Promise.all([
-      router.createPlainTransport(transportOptions),
-      router.createPlainTransport(transportOptions),
-    ]);
-
-    return {
-      audioTransport,
-      videoTransport,
-      audioSsrc: this.generateSsrc(),
-      videoSsrc: this.generateSsrc(),
-    };
-  }
-
-  /**
-   * Create audio and video producers on the transports. (REQ-002)
-   *
-   * `videoCodec` carries the profile/level of the source bitstream (from
-   * ffprobe) and the pipeline mode; omitting it keeps the transcode defaults
-   * (libx264 baseline).
-   */
-  async createProducers(
-    router: RouterLike,
-    transports: TransportResources,
-    videoCodec: VideoCodecSource = {}
-  ): Promise<ProducerResources> {
-    const { audioTransport, videoTransport, audioSsrc, videoSsrc } = transports;
-    const mode: VideoPipelineMode = videoCodec.mode ?? "transcode";
-    const profileLevelId = profileLevelIdForMode(mode, {
-      profile: videoCodec.profile,
-      level: videoCodec.level,
-    });
-
-    const audioPayloadType = this.getPayloadTypeFromRouter(router, AUDIO_CODEC.mimeType, AUDIO_CODEC.payloadType);
-    const videoPayloadType = this.getPayloadTypeFromRouter(
-      router,
-      VIDEO_CODEC.mimeType,
-      VIDEO_CODEC.payloadType,
-      profileLevelId
-    );
-
-    const [audioProducer, videoProducer] = await Promise.all([
-      audioTransport.produce({
-        kind: "audio",
-        rtpParameters: {
-          codecs: [
-            {
-              mimeType: AUDIO_CODEC.mimeType,
-              payloadType: audioPayloadType,
-              clockRate: AUDIO_CODEC.clockRate,
-              channels: AUDIO_CODEC.channels,
-              parameters: { minptime: 10, useinbandfec: 1 },
-              rtcpFeedback: [],
-            },
-          ],
-          encodings: [{ ssrc: audioSsrc }],
-        },
-      }),
-      videoTransport.produce({
-        kind: "video",
-        rtpParameters: {
-          codecs: [
-            {
-              mimeType: VIDEO_CODEC.mimeType,
-              payloadType: videoPayloadType,
-              clockRate: VIDEO_CODEC.clockRate,
-              parameters: {
-                ...VIDEO_CODEC_PARAMS,
-                "profile-level-id": profileLevelId,
-              },
-              rtcpFeedback: [
-                { type: "nack" },
-                { type: "nack", parameter: "pli" },
-                { type: "ccm", parameter: "fir" },
-              ],
-            },
-          ],
-          encodings: [{ ssrc: videoSsrc }],
-        },
-      }),
-    ]);
-
-    return { audioProducer, videoProducer, audioPayloadType, videoPayloadType };
-  }
-
-  /**
-   * Pick the router payload type for a codec.
-   *
-   * For H.264 the router usually offers several entries that differ only in
-   * their `profile-level-id` parameter. Picking by mimeType alone can select an
-   * entry whose profile the bitstream cannot satisfy, so `profileLevelId` (the
-   * declaration we are about to send) is matched against each candidate's
-   * parameters first. When nothing matches, the first H.264 entry is used and a
-   * warning names both values: this exact mismatch is what made a black video
-   * with no error in the log possible.
-   */
-  private getPayloadTypeFromRouter(
-    router: RouterLike,
-    mimeType: string,
-    fallback: number,
-    profileLevelId?: string
-  ): number {
-    const codecs = router.rtpCapabilities?.codecs ?? [];
-    const matchingMime = codecs.filter(
-      (codec) => codec.mimeType?.toLowerCase() === mimeType.toLowerCase()
-    );
-    if (matchingMime.length === 0) return fallback;
-
-    if (profileLevelId) {
-      const exact = matchingMime.find((codec) =>
-        profileLevelIdsMatch(
-          typeof codec.parameters?.["profile-level-id"] === "string"
-            ? (codec.parameters["profile-level-id"] as string)
-            : undefined,
-          profileLevelId
-        )
-      );
-      if (exact?.preferredPayloadType !== undefined) return exact.preferredPayloadType;
-
-      const first = matchingMime[0];
-      console.warn(
-        `[stream] WARNING: no router ${mimeType} codec matches profile-level-id ${profileLevelId}; ` +
-          `using the first entry (PT ${first?.preferredPayloadType}, profile-level-id ${
-            String(first?.parameters?.["profile-level-id"] ?? "none")
-          }). The client may drop the video track.`
-      );
-      return first?.preferredPayloadType ?? fallback;
-    }
-
-    return matchingMime[0]?.preferredPayloadType ?? fallback;
-  }
-
-  /**
    * Cleanup all resources for a channel. (REQ-016, REQ-037)
    */
   cleanup(channelId: number): void {
@@ -283,9 +131,20 @@ export class StreamManager {
     this.sweepOrphanedTempFiles();
   }
 
-  /** Sweep orphaned temp files from crashes or previous sessions. (REQ-037) */
+  /**
+   * Sweep orphaned temp files from crashes or previous sessions. (REQ-037)
+   *
+   * Files of live streams are protected and young files are left alone: a
+   * download that is still in its preparation phase has no active resources
+   * yet, and a stop in another channel must not delete it.
+   */
   sweepOrphanedTempFiles(): void {
-    sweepOrphanedTempFiles();
+    const protectedPaths = new Set<string>();
+    for (const resources of this.activeStreams.values()) {
+      if (resources.videoTempFile) protectedPaths.add(resources.videoTempFile);
+      if (resources.audioTempFile) protectedPaths.add(resources.audioTempFile);
+    }
+    sweepOrphanedTempFiles({ protectedPaths, minAgeMs: ORPHAN_MIN_AGE_MS });
   }
 
   // ---- Watchdog delegation ----
