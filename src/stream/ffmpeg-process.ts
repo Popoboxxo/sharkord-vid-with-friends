@@ -17,6 +17,7 @@ import { createYtDlpState, cleanupTempFile, spawnYtDlpDownload } from "./ffmpeg-
 import { waitForCompleteDownload, waitForProgressiveBuffer } from "./ffmpeg-buffer";
 import { launchFfmpegStream } from "./ffmpeg-ffmpeg";
 import { downloadCacheKey, lookupCompletedDownload } from "./download-cache";
+import { probeHasAudioStream } from "./h264-probe";
 import { raceWithAbort, throwIfCancelled } from "./stream-cancelled";
 import type { SpawnFfmpegOptions, SpawnedProcess, FfmpegLoggers } from "./ffmpeg-types";
 
@@ -55,14 +56,43 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const videoId = extractYouTubeId(youtubeUrl || "");
   const tempExtension = inferTempExtension(streamType, preferredFormatId, progressiveMode);
+  const ownTempFilePath = useDirectVideoInput
+    ? undefined
+    : buildTempFilePath(videoId, streamType, tempExtension);
+
   // Shared input (audio reuses the video download): no own download, no own
   // temp file - the input is whatever path the shared promise resolves to.
+  // Only valid when that file really carries an audio stream: a direct m3u8
+  // master resolves audioUrl === streamUrl, but yt-dlp's `bv` download can be
+  // a video-only rendition while `ba` picks an audio rendition (measured:
+  // Apple fmp4 master -> video-only file, audio ffmpeg exited 234). So the
+  // shared file is probed, and without an audio stream the audio track falls
+  // back to its own download.
   let sharedInput = sharedInputFrom
     ? ((await raceWithAbort(sharedInputFrom, signal)) ?? null)
     : null;
+  if (sharedInput && sharedDownloadDone) {
+    const sharedCode = await raceWithAbort(sharedDownloadDone, signal);
+    if (sharedCode !== null && sharedCode !== 0 && sharedCode !== 143) {
+      throw new Error(`${tag}: shared download failed — exit ${sharedCode}`);
+    }
+    if (!existsSync(sharedInput)) {
+      // A completed download is moved into the completed-cache on exit 0.
+      const cached = lookupCompletedDownload(downloadCacheKey("video", videoId, preferredFormatId))
+        ?? lookupCompletedDownload(downloadCacheKey("video", videoId, undefined));
+      if (cached) sharedInput = cached;
+    }
+    if (streamType === "audio") {
+      const hasAudio = await probeHasAudioStream(sharedInput, loggers);
+      if (hasAudio !== true) {
+        loggers.log(`[${tag}]`, `Shared input ${path.basename(sharedInput)} has no audio stream — downloading audio separately`);
+        sharedInput = null;
+      }
+    }
+  }
   const tempFilePath = useDirectVideoInput || sharedInput
     ? undefined
-    : buildTempFilePath(videoId, streamType, tempExtension);
+    : ownTempFilePath;
   if (tempFilePath) onTempFile?.(tempFilePath);
 
   const cleanup = (): void => cleanupTempFile(tempFilePath, debugEnabled, tag, loggers);
@@ -104,21 +134,6 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   try {
     if (sharedInput) {
-      // The shared download is the video temp file: wait until yt-dlp finished
-      // writing it, otherwise the audio track would read to the growing EOF.
-      if (sharedDownloadDone) {
-        const sharedCode = await raceWithAbort(sharedDownloadDone, signal);
-        if (sharedCode !== null && sharedCode !== 0 && sharedCode !== 143) {
-          throw new Error(`${tag}: shared download failed — exit ${sharedCode}`);
-        }
-      }
-      if (!existsSync(sharedInput)) {
-        // A completed download is moved into the completed-cache on exit 0,
-        // so the video temp path may be gone by now.
-        const cached = lookupCompletedDownload(downloadCacheKey("video", videoId, preferredFormatId))
-          ?? lookupCompletedDownload(downloadCacheKey("video", videoId, undefined));
-        if (cached) sharedInput = cached;
-      }
       loggers.log(`[${tag}]`, `Shared input ready: ${path.basename(sharedInput)}`);
       notifyReadyForSyncStart?.();
     } else if (reusedFromCache) {
