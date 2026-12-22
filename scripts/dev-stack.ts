@@ -25,7 +25,7 @@ const executeCommand = (cmd: string[]): CommandExecution => {
   const stderr = decode(result.stderr);
 
   return {
-    exitCode: result.exitCode,
+    exitCode: result.exitCode ?? 1,
     stdout,
     stderr,
     combinedOutput: `${stdout}\n${stderr}`.trim(),
