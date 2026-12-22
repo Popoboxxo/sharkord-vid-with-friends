@@ -167,6 +167,9 @@ export const markTrackReady = (ctx: PluginContext, sync: StreamSyncContext, trac
   }
 };
 
+/** How long the remaining track may keep playing after the first one ended. */
+const TRACK_DRAIN_TIMEOUT_MS = 1500;
+
 /** Exit codes that mean "stopped on purpose" or "normal end". */
 const isCleanExit = (code: number | null | undefined): boolean => {
   if (code === undefined || code === null) return true;
@@ -209,18 +212,13 @@ export const handleTrackEnd = async (
 
   const crashed = !isCleanExit(exitCode);
 
-  try {
-    if (!sync.videoEnded) sync.ffmpegVideoProcRef?.kill();
-  } catch { /* */ }
-  try {
-    if (!sync.audioEnded) sync.ffmpegAudioProcRef?.kill();
-  } catch { /* */ }
-
-  if (!sync.videoEnded || !sync.audioEnded) {
-    await new Promise<void>((resolve) => setTimeout(resolve, 200));
-  }
-
   if (crashed) {
+    try {
+      if (!sync.videoEnded) sync.ffmpegVideoProcRef?.kill();
+    } catch { /* */ }
+    try {
+      if (!sync.audioEnded) sync.ffmpegAudioProcRef?.kill();
+    } catch { /* */ }
     // A crash is not a finished video: the watchdog retries the item at the
     // current position. Auto-advancing here would skip a video the viewer
     // never saw the end of.
@@ -229,6 +227,19 @@ export const handleTrackEnd = async (
     );
     return;
   }
+
+  // Let the other track finish its last packets instead of cutting it off:
+  // video and audio of a DASH source can differ by a second or two.
+  const drainDeadline = Date.now() + TRACK_DRAIN_TIMEOUT_MS;
+  while (!(sync.videoEnded && sync.audioEnded) && Date.now() < drainDeadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  try {
+    if (!sync.videoEnded) sync.ffmpegVideoProcRef?.kill();
+  } catch { /* */ }
+  try {
+    if (!sync.audioEnded) sync.ffmpegAudioProcRef?.kill();
+  } catch { /* */ }
 
   ctx.logger.log(`[stream:${sync.channelId}] Track ended (${endedTrack}), checking auto-advance`);
   try {

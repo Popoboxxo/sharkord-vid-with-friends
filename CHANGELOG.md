@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Seek reuses the download**: completed downloads are moved to a small cache
+  (video + audio per item, up to 6 files, 6 h max age) and reused when the
+  pipeline restarts for a seek or live volume change; temp files are now really
+  removed after playback (the spawn result carried no temp path).
+- **Audio drain**: when one track ends, the other may finish its last packets
+  (up to 1.5 s) instead of being cut off immediately.
+- **Live volume**: a volume change during playback restarts the pipeline at the
+  current position when the download is cached (3 s cooldown); otherwise it
+  applies with the next video.
+- **Reconnect**: a closed producer is detected by the 5 s health loop and the
+  pipeline restarts at the current position (30 s cooldown).
 - **Pause actually pauses**: `pause`/`resume` now freeze the ffmpeg pipelines
   (SIGSTOP/SIGCONT) in addition to the RTP producers, so the video no longer
   jumps ahead by the paused duration; teardown sends SIGCONT before SIGTERM so a

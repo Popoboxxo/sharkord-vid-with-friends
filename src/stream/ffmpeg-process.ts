@@ -16,6 +16,7 @@ import { buildVideoStreamArgs, buildVideoCopyArgs, buildAudioStreamArgs } from "
 import { createYtDlpState, cleanupTempFile, spawnYtDlpDownload } from "./ffmpeg-download";
 import { waitForCompleteDownload, waitForProgressiveBuffer } from "./ffmpeg-buffer";
 import { launchFfmpegStream } from "./ffmpeg-ffmpeg";
+import { downloadCacheKey, lookupCompletedDownload } from "./download-cache";
 import type { SpawnFfmpegOptions, SpawnedProcess, FfmpegLoggers } from "./ffmpeg-types";
 
 /**
@@ -57,7 +58,15 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   const ytDlpState = createYtDlpState();
 
-  if (!useDirectVideoInput && tempFilePath) {
+  // A seek (or a live volume change) restarts the pipeline; a completed
+  // download from the same item is reused instead of downloading from 0 again.
+  const cacheKey = downloadCacheKey(streamType, videoId, preferredFormatId);
+  const cachedInput = useDirectVideoInput ? null : lookupCompletedDownload(cacheKey);
+  const reusedFromCache = cachedInput !== null;
+
+  if (reusedFromCache) {
+    loggers.log(`[${tag}]`, `Reusing completed download: ${path.basename(cachedInput!)}`);
+  } else if (!useDirectVideoInput && tempFilePath) {
     const cacheDir = path.dirname(tempFilePath);
     mkdirSync(cacheDir, { recursive: true });
 
@@ -75,7 +84,15 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
   loggers.log(`[${tag}]`, `[RTP Config] PT=${payloadType}, SSRC=${ssrc}, dest=rtp://${rtpHost}:${rtpPort}`);
 
-  if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
+  if (reusedFromCache) {
+    notifyReadyForSyncStart?.();
+    if (waitForSyncStartSignal) {
+      await Promise.race([
+        waitForSyncStartSignal,
+        new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+      ]);
+    }
+  } else if (!useDirectVideoInput && waitForFullDownload && tempFilePath) {
     await waitForCompleteDownload({
       state: ytDlpState, tempFilePath, preferredFormatId,
       tag, loggers, notifyReadyForSyncStart, waitForSyncStartSignal,
@@ -90,7 +107,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   }
 
   const useRealtimeReading = true;
-  const ffmpegInput = useDirectVideoInput ? sourceUrl : tempFilePath;
+  const ffmpegInput = useDirectVideoInput ? sourceUrl : (cachedInput ?? tempFilePath);
   if (!ffmpegInput) {
     cleanup();
     throw new Error(`${tag}: missing ffmpeg input`);
@@ -112,11 +129,18 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
         startOffsetSeconds,
       });
 
-  return launchFfmpegStream({
+  const spawned = launchFfmpegStream({
     ffmpegPath, args, tag, loggers, debugEnabled, fullDownloadModePassed,
     onProgressTimeSeconds, expectedDurationSeconds, onPhaseChange, onEnd,
     cleanup, ytDlpProc: ytDlpState.proc,
   });
+
+  // The temp file is what cleanup/teardown has to remove. A cached input is
+  // deliberately left in place (that is what makes the next seek cheap).
+  return {
+    ...spawned,
+    tempFilePath: reusedFromCache ? undefined : tempFilePath,
+  };
 };
 
 /**

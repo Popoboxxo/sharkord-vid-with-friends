@@ -116,6 +116,7 @@ export async function onLoad(ctx: PluginContext): Promise<void> {
           const raw = Number(p?.value);
           if (!Number.isFinite(raw)) return { error: "invalid_value", value: p?.value };
           syncController.setVolume(ch, Math.min(100, Math.max(0, Math.round(raw))));
+          syncController.applyVolumeLive(ch);
           break;
         }
         case "seek": {

@@ -47,6 +47,9 @@ export const registerVolumeCommand = (
       }
 
       syncController.setVolume(channelId, args.level);
+      if (syncController.applyVolumeLive(channelId)) {
+        return `Volume set to ${args.level}%. Applied to the running video.`;
+      }
       return `Volume set to ${args.level}%. Applies to the next video.`;
     },
   });

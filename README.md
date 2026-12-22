@@ -27,12 +27,14 @@ measured and corrected per stream (see "Synchronisation" below).
 
 ## Known Issues & Limitations (Alpha)
 
-- **Seek** restarts the pipeline and downloads the item again (no byte-range or
-  cache reuse yet)
-- **Volume control** changes take effect with the next video (the gain is baked
-  into the ffmpeg filter at start)
-- **No reconnect logic** — if the Mediasoup transport drops, a manual `/vid-stop`
-  + replay is needed
+- **Seek** restarts the pipeline at the target position; a completed download
+  is reused from the download cache (up to 6 files). Seeking before the download
+  has finished downloads the item again
+- **Volume control** applies live only when the item's download is cached
+  (restart at the current position, 3 s cooldown); otherwise it takes effect
+  with the next video
+- **Reconnect** is a restart at the current position when a producer closes
+  (checked every 5 s) — not an in-place ICE/transport recovery
 - **UI components** poll the server state every 3–5 seconds
 - **Error handling** is minimal — invalid URLs or network issues may cause silent failures
 

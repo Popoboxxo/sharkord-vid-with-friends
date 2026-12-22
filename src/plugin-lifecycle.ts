@@ -44,6 +44,8 @@ import {
 } from "./utils/plugin-state";
 import { handleVoiceRuntimeClosed } from "./handlers/voice-runtime";
 import { startStream } from "./services/streaming";
+import { extractYouTubeId } from "./stream/ffmpeg-utils";
+import { downloadCacheKey, hasCompletedDownload, sweepDownloadCache, clearDownloadCache } from "./stream/download-cache";
 
 let settingsWatcher: ReturnType<typeof setInterval> | null = null;
 
@@ -69,6 +71,21 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
   // pipeline down; the controller only tracks state.
   sc.setStopHandler((channelId) => {
     sm.cleanup(channelId);
+    sweepDownloadCache();
+  });
+  // A live volume change restarts the pipeline; only do that when the item's
+  // download is cached (instant restart), otherwise it applies next video.
+  sc.setRestartCheapCheck((channelId) => {
+    const current = qm.getCurrent(channelId);
+    if (!current) return false;
+    const settings = resolveEffectiveSettings(ctx);
+    const videoId = extractYouTubeId(current.youtubeUrl || "");
+    const videoFormat = settings.fullDownloadMode || settings.videoPipelineMode === "copy"
+      ? current.videoFormatId
+      : undefined;
+    const audioFormat = settings.fullDownloadMode ? current.audioFormatId : undefined;
+    return hasCompletedDownload(downloadCacheKey("video", videoId, videoFormat))
+      && hasCompletedDownload(downloadCacheKey("audio", videoId, audioFormat));
   });
 
   setQueueManager(qm);
@@ -189,6 +206,7 @@ export const onUnload = (ctx: UnloadPluginContext): void => {
 
   streamManager.cleanupAll();
   syncController.cleanupAll();
+  clearDownloadCache();
 
   ctx.logger.log(`[${PLUGIN_NAME}] Unloaded.`);
 };

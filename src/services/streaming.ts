@@ -245,6 +245,25 @@ export const startStream = async (
       let resyncing = false;
       const avTimer = setInterval(() => {
         if (!streamManager.isActive(channelId)) { clearInterval(avTimer); return; }
+
+        // Reconnect: a closed producer means the RTP path is gone (transport
+        // dropped / producer torn down by the host). Restart at the position.
+        const resources = streamManager.getResources(channelId);
+        if (resources && (resources.videoProducer?.closed || resources.audioProducer?.closed)) {
+          if (!resyncing && Date.now() - lastResyncAt >= SYNC_RESYNC_COOLDOWN_MS) {
+            resyncing = true;
+            lastResyncAt = Date.now();
+            const reconnectAt = Math.max(0, syncController.getPosition(channelId));
+            ctx.logger.error(
+              `[stream:${channelId}] Producer closed — reconnecting at ${Math.round(reconnectAt)}s`
+            );
+            void syncController.restartAt(channelId, reconnectAt).catch((err: unknown) => {
+              ctx.logger.error(`[stream:${channelId}] Reconnect failed:`, err);
+            });
+          }
+          return;
+        }
+
         const lagMs = estimateAudioLagMs(sync);
         if (lagMs === null) return;
         if (Math.abs(lagMs) > 40) {

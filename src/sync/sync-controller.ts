@@ -60,6 +60,9 @@ export class SyncController {
   private stopHandler: ((channelId: number) => void) | null = null;
   /** Volume for channels that have not been touched yet (from plugin settings). */
   private defaultVolume: number = DEFAULT_SETTINGS.DEFAULT_VOLUME;
+  /** Says whether restarting this channel's pipeline is cheap (cached download). */
+  private restartCheapCheck: ((channelId: number) => boolean) | null = null;
+  private readonly lastVolumeApplyAt = new Map<number, number>();
   /** Pending end-of-stream events to swallow, per channel (a seek kills the old pipeline). */
   private readonly suppressedEnds = new Map<number, number>();
 
@@ -76,6 +79,32 @@ export class SyncController {
   /** Register the (optional) stream teardown used when playback really ends. */
   setStopHandler(handler: ((channelId: number) => void) | null): void {
     this.stopHandler = handler;
+  }
+
+  /** Register a check for whether a restart reuses a cached download. */
+  setRestartCheapCheck(check: ((channelId: number) => boolean) | null): void {
+    this.restartCheapCheck = check;
+  }
+
+  /**
+   * Re-apply a changed volume to the running stream.
+   *
+   * The gain is baked into the ffmpeg filter at start, so a live change means
+   * restarting the pipeline at the current position. That is only acceptable
+   * when the download is cached (instant restart); otherwise the volume applies
+   * with the next video. Returns true when a restart was triggered.
+   */
+  applyVolumeLive(channelId: number): boolean {
+    if (!this.isPlaying(channelId) || this.isPaused(channelId)) return false;
+    if (!this.seekHandler || !this.restartCheapCheck?.(channelId)) return false;
+    const position = this.getPosition(channelId);
+    if (position <= 1) return false;
+    const now = Date.now();
+    const last = this.lastVolumeApplyAt.get(channelId) ?? 0;
+    if (now - last < 3000) return false;
+    this.lastVolumeApplyAt.set(channelId, now);
+    this.seekHandler(channelId, position);
+    return true;
   }
 
   /** Default volume for channels without an explicit volume yet (REQ-018-C). */
