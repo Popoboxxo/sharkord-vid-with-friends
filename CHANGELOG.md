@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-22
+
+### Fixed
+
+- **Viewer HLS tee no longer kills the RTP stream**: the audio source is probed
+  for an audio stream first (a video-only HLS variant made ffmpeg exit 234 with
+  "Stream map '' matches no streams") and the audio map is optional (`1:a:0?`).
+  A failed probe costs the viewer HLS its audio, never the stream, and the
+  probe also removes the second network read of the same CDN segments.
+- **Live resync can no longer be a silent no-op**: `restartAt` reports whether
+  it restarted (false when the queue has no current item) and the resync logs a
+  skip instead of claiming a restart; the old pipeline's drift samples can no
+  longer overwrite the delay the resync just set.
+- **Resync no longer fires on the first noisy reading**: the lag must be over
+  the threshold for two consecutive 5 s ticks and the audio must have played at
+  least 8 s (the old check restarted the pipeline seconds after start during
+  encoder warm-up).
+- **Transcode declaration matches the router**: transcode mode declares
+  Baseline 3.1 (`42e01f`) again and the encoder is pinned to it (`-level 3.1`,
+  at most 1280x720, `-r 30` on the RTP output). A resolution-derived level
+  (`42e028` for 1080p) matched no router codec; the producer fell back to the
+  router's `42e01f` entry while the bitstream was level 4.0. The caps also cut
+  encoder load (1080p60 transcode could not hold real time on the test box).
+- **Copy mode falls back to transcode** when the probed source profile-level-id
+  is not offered by the router (instead of declaring the router's first entry).
+
 ## [0.5.7] - 2026-12-22
 
 ### Fixed

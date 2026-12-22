@@ -110,7 +110,10 @@ const buildHlsOutput = ({ dir, audioSource, videoCodec, lowLatency = false }: Hl
   const keyframeArgs = lowLatency && videoCodec === "encode" ? ["-g", "25", "-keyint_min", "25"] : [];
 
   return [
-    ...(audioSource ? ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "96k"] : ["-map", "0:v:0"]),
+    // `1:a:0?` is optional: an audio source without an audio stream (e.g. a
+    // video-only HLS variant used as audio source) must not fail the whole
+    // ffmpeg command — the RTP audio track comes from its own process.
+    ...(audioSource ? ["-map", "0:v:0", "-map", "1:a:0?", "-c:a", "aac", "-b:a", "96k"] : ["-map", "0:v:0"]),
     ...videoArgs,
     ...keyframeArgs,
     "-f", "hls",
@@ -187,7 +190,14 @@ export const buildVideoStreamArgs = (
     "-preset", "veryfast",
     "-tune", "zerolatency",
     "-profile:v", "baseline",
+    // The declaration (h264-profile.ts) is fixed to Baseline 3.1 and the router
+    // offers 42e01f. Level 3.1 allows at most 1280x720 at 30 fps, so the RTP
+    // output is scaled down and capped to that - a 1080p60 source would
+    // otherwise be encoded at level 4.x while the producer says 3.1.
+    "-level", "3.1",
     "-pix_fmt", "yuv420p",
+    "-vf", "scale=w=min(1280\\,iw):h=min(720\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2",
+    "-r", "30",
     "-b:v", bitrateNorm,
     "-maxrate", bitrateNorm,
     "-bufsize", "2M",

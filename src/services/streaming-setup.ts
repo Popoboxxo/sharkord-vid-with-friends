@@ -57,6 +57,25 @@ export const pickH264PayloadType = (
 };
 
 /**
+ * Whether the router offers an H264 codec entry for this profile-level-id.
+ *
+ * `pickH264PayloadType` falls back to the first entry when nothing matches,
+ * which makes the producer declare a profile the bitstream does not have.
+ * Callers use this to switch copy mode to transcode instead of declaring a lie.
+ */
+export const routerHasH264Profile = (router: unknown, profileLevelIdValue: string): boolean => {
+  const codecs: RouterCodecLike[] =
+    ((router as { rtpCapabilities?: { codecs?: RouterCodecLike[] } })?.rtpCapabilities?.codecs) ?? [];
+  const declared = profileLevelIdValue.toLowerCase();
+  return codecs.some(
+    (codec) =>
+      codec.mimeType?.toLowerCase() === "video/h264" &&
+      typeof codec.parameters?.["profile-level-id"] === "string" &&
+      String(codec.parameters?.["profile-level-id"]).toLowerCase() === declared
+  );
+};
+
+/**
  * Probe the source video and decide what the producer declares.
  *
  * Both modes need the probe: copy declares the source SPS as-is, transcode
