@@ -19,11 +19,10 @@ type PluginContextLike = {
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
-  log: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
-  debug: (...args: unknown[]) => void;
-  settings: {
-    get: (key: string) => unknown;
+  logger: {
+    log: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+    debug: (...args: unknown[]) => void;
   };
 };
 
@@ -33,11 +32,6 @@ export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
     description: "List debug cache files (video/audio) for inspection",
     args: [],
     executes: async (_invoker, _args) => {
-      const debugEnabled = Boolean(ctx.settings.get("debugMode") ?? false);
-      if (!debugEnabled) {
-        throw new Error("Debug Output is disabled. Enable debugMode in plugin settings before using /vid-debug-cache.");
-      }
-
       const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
       const cacheDir = path.join(homeDir, ".config", "sharkord", "vid-with-friends-cache");
 
@@ -47,7 +41,7 @@ export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
         if (files.length === 0) {
           throw new Error(
             `Debug cache directory is empty (checked: ${cacheDir}).\n` +
-            "Run /vid-watch with Debug Output enabled to create cache files."
+            "Run /vid-watch to download a video and create cache files."
           );
         }
 
@@ -86,7 +80,7 @@ export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") {
           throw new Error(
             `Cache directory not found: ${cacheDir}\n` +
-            "Create it by running /vid-watch with Debug Output enabled."
+            "Create it by running /vid-watch to download a video."
           );
         }
         throw err;

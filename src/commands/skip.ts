@@ -1,11 +1,15 @@
 /**
- * /skip — Skip the current video and play the next in queue.
+ * /vid-skip — Skip the current video and play the next in queue.
+ *
+ * Announces who skipped ("Übersprungen von X") once.
  *
  * Referenced by: REQ-008
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
 import type { StreamManager } from "../stream/stream-manager";
+import type { AttributionTracker } from "../usecases/attribution";
 
 type PluginContextLike = {
   commands: {
@@ -21,7 +25,9 @@ type PluginContextLike = {
 export const registerSkipCommand = (
   ctx: PluginContextLike,
   syncController: SyncController,
-  streamManager?: StreamManager
+  streamManager?: StreamManager,
+  attribution?: AttributionTracker,
+  userName?: (userId: number) => string
 ): void => {
   ctx.commands.register({
     name: "vid-skip",
@@ -32,6 +38,9 @@ export const registerSkipCommand = (
         throw new Error("You must be in a voice channel to skip.");
       }
 
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
+
       const isPlaying = syncController.isPlaying(channelId);
       const hasActiveStream = streamManager?.isActive(channelId) ?? false;
       if (!isPlaying && !hasActiveStream) {
@@ -39,8 +48,13 @@ export const registerSkipCommand = (
       }
 
       await syncController.skip(channelId);
-      return "Skipped.";
+      const line = attribution?.attribute(
+        channelId,
+        "skip",
+        invoker.userId,
+        userName?.(invoker.userId) ?? `User ${invoker.userId}`
+      );
+      return line ? `Skipped. ${line}` : "Skipped.";
     },
   });
 };
-

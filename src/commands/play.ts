@@ -6,12 +6,20 @@
  *
  * REQ-053: Bot sofort zum Channel joinen + LOADING-Anzeige
  *
+ * Weiter schauen: when the same video was watched before, the reply suggests
+ * continuing at the saved position instead of starting at 0.
+ *
  * Referenced by: REQ-001, REQ-004, REQ-053
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { QueueManager } from "../queue/queue-manager";
 import type { SyncController } from "../sync/sync-controller";
 import { isYouTubeUrl, resolveVideo } from "../stream/yt-dlp";
+import { redactUrl } from "../utils/log-redact";
+import type { ResumeStore } from "../usecases/resume-store";
+import { videoKeyFor } from "../usecases/video-key";
+import { formatDurationClock } from "../utils/time-format";
+import { notifyPlaybackFailure, type MessageSender } from "./notify";
 
 type PluginContextLike = {
   commands: {
@@ -22,15 +30,27 @@ type PluginContextLike = {
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
-  log: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
-  debug: (...args: unknown[]) => void;
+  logger: {
+    log: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+    debug: (...args: unknown[]) => void;
+  };
+  /** SDK 2: post a plugin message into a channel (absent in old hosts). */
+  messages?: MessageSender;
+};
+
+export type PlayCommandDeps = {
+  queueManager: QueueManager;
+  syncController: SyncController;
+  /** Optional: offers "Weiter bei 12:34?" for a known video. */
+  resumeStore?: ResumeStore;
 };
 
 export const registerPlayCommand = (
   ctx: PluginContextLike,
   queueManager: QueueManager,
-  syncController: SyncController
+  syncController: SyncController,
+  resumeStore?: ResumeStore
 ): void => {
   ctx.commands.register<{ query: string }>({
     name: "vid-watch",
@@ -38,7 +58,7 @@ export const registerPlayCommand = (
     args: [
       {
         name: "query",
-        description: "YouTube URL or search query",
+        description: "YouTube URL or search query (append --from-start to ignore a saved position)",
         type: "string",
         required: true,
       },
@@ -53,12 +73,21 @@ export const registerPlayCommand = (
         throw new Error("Please provide a YouTube URL or search query.");
       }
 
-      if (syncController.isPlaying(channelId)) {
-        return "A video is already playing in this channel. Use /vid-stop to stop it first.";
+      // `--from-start` (also `restart`) ignores the saved position of this video.
+      let query = args.query.trim();
+      let fromStart = false;
+      const flag = /\s--(?:(from-start)|(restart))\s*$/i.exec(query);
+      if (flag) {
+        fromStart = true;
+        query = query.slice(0, flag.index).trim();
       }
 
-      let sourceUrl = args.query.trim();
-      const queryDisplay = args.query.trim();
+      // REQ-004: while something plays, a new request joins the queue; the
+      // active stream (REQ-035: one stream per channel) keeps running.
+      const queuedBehindActive = syncController.isPlaying(channelId);
+
+      let sourceUrl = query;
+      const queryDisplay = query;
 
       // Convert plain search terms to yt-search format
       if (!isYouTubeUrl(sourceUrl) && !/^https?:\/\//.test(sourceUrl)) {
@@ -75,15 +104,24 @@ export const registerPlayCommand = (
         ).actions?.voice?.join;
         if (typeof joinFn === "function") {
           await Promise.resolve(joinFn(channelId));
-          ctx.log(`[watch] Bot joined channel ${channelId}`);
+          ctx.logger.log(`[watch] Bot joined channel ${channelId}`);
         }
       } catch (joinErr) {
         const joinErrorMsg = joinErr instanceof Error ? joinErr.message : String(joinErr);
-        ctx.error(`[watch] Failed to join voice channel:`, joinErrorMsg);
+        ctx.logger.error(`[watch] Failed to join voice channel:`, joinErrorMsg);
         throw new Error(`Bot could not join the voice channel — check permissions. (${joinErrorMsg})`);
       }
 
-      ctx.log(`[watch] Resolving: ${sourceUrl}`);
+      ctx.logger.log(`[watch] Resolving: ${sourceUrl}`);
+
+      const fail = (reason: string) =>
+        notifyPlaybackFailure({
+          messages: ctx.messages,
+          invoker,
+          label: queryDisplay,
+          reason,
+          logger: ctx.logger,
+        });
 
       // REQ-046/UX: Resolve and stream entirely in background — return immediately so the user
       // gets instant feedback without waiting 5–15s for yt-dlp to resolve the video.
@@ -91,20 +129,23 @@ export const registerPlayCommand = (
         let resolved;
         try {
           resolved = await resolveVideo(sourceUrl, {
-            log: (...m) => ctx.log(...m),
-            debug: (...m) => ctx.debug(...m),
-            error: (...m) => ctx.error(...m),
+            log: (...m) => ctx.logger.log(...m),
+            debug: (...m) => ctx.logger.debug(...m),
+            error: (...m) => ctx.logger.error(...m),
           });
-          ctx.log(`[watch] Resolved: "${resolved.title}" (${resolved.duration}s)`);
-          ctx.debug(`[watch] Video URL: ${resolved.streamUrl.substring(0, 100)}...`);
-          ctx.debug(`[watch] Audio URL: ${resolved.audioUrl.substring(0, 100)}...`);
+          ctx.logger.log(`[watch] Resolved: "${resolved.title}" (${resolved.duration}s)`);
+          // CDN URLs are signed/tokenized: log lengths and host only, never the query.
+          ctx.logger.debug(`[watch] Video URL: ${redactUrl(resolved.streamUrl)}`);
+          ctx.logger.debug(`[watch] Audio URL: ${redactUrl(resolved.audioUrl)}`);
         } catch (err) {
-          ctx.error(`[watch] Failed to resolve video:`, err);
+          ctx.logger.error(`[watch] Failed to resolve video:`, err);
+          await fail(err instanceof Error ? err.message : String(err));
           return;
         }
 
         if (!resolved.streamUrl) {
-          ctx.error(`[watch] No stream URL found for: ${sourceUrl}`);
+          ctx.logger.error(`[watch] No stream URL found for: ${sourceUrl}`);
+          await fail("keine Stream-URL gefunden");
           return;
         }
 
@@ -125,20 +166,47 @@ export const registerPlayCommand = (
 
         queueManager.add(channelId, item);
 
-        syncController.play(channelId).catch((err: unknown) => {
+        // Still playing by the time the resolve finished: the item waits in
+        // the queue; the host and the running stream are left untouched.
+        if (syncController.isPlaying(channelId)) {
+          const size = queueManager.getState(channelId).size;
+          ctx.logger.log(`[watch] Queued: "${resolved.title}" (position ${size})`);
+          return;
+        }
+
+        // The user who started playback is the host and keeps the controls.
+        syncController.setHostUserId(channelId, invoker.userId);
+
+        try {
+          await syncController.play(channelId);
+        } catch (err) {
           const errorMsg = err instanceof Error ? err.message : String(err);
-          ctx.error(`[watch] Failed to start stream:`, errorMsg);
+          ctx.logger.error(`[watch] Failed to start stream:`, errorMsg);
           queueManager.remove(channelId, 1);
-        });
+          syncController.setPlaying(channelId, false);
+          syncController.setHostUserId(channelId, null);
+          await fail(errorMsg);
+        }
       })();
 
       // REQ-053-B: LOADING-Indikator bis echtes Stream-Starten
       // Sofort nach Join: "🔄 Loading..." für sofortige visuelle Rückmeldung
       const isSearch = sourceUrl.startsWith("ytsearch:");
-      return isSearch
-        ? `🔄 Searching for "${queryDisplay}"...`
-        : `🔄 Loading video...`;
+      const loading = queuedBehindActive
+        ? (isSearch
+            ? `🔄 Searching for "${queryDisplay}" and adding it to the queue...`
+            : `🔄 Loading video and adding it to the queue...`)
+        : (isSearch
+            ? `🔄 Searching for "${queryDisplay}"...`
+            : `🔄 Loading video...`);
+
+      // Weiter schauen: the same video watched before resumes at its saved
+      // position (the sync controller applies it when the stream starts).
+      const previous = fromStart ? null : resumeStore?.get(videoKeyFor(query));
+      if (previous && previous.position > 0) {
+        return `${loading}\nResuming at ${formatDurationClock(previous.position)}`;
+      }
+      return fromStart ? `${loading}\nStarting from the beginning.` : loading;
     },
   });
 };
-

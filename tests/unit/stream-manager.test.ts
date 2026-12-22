@@ -67,11 +67,77 @@ describe("StreamManager", () => {
     const codec = produceCall.rtpParameters?.codecs?.[0];
 
     expect(codec?.mimeType).toBe("video/H264");
-    expect(codec?.parameters).toEqual({
-      "packetization-mode": 1,
-      "level-asymmetry-allowed": 1,
-      "profile-level-id": "42e01f",
+    expect(codec?.parameters?.["packetization-mode"]).toBe(1);
+    expect(codec?.parameters?.["level-asymmetry-allowed"]).toBe(1);
+    // Default mode is transcode: pinned to Baseline 3.1 (router offers 42e01f).
+    expect(codec?.parameters?.["profile-level-id"]).toBe("42e01f");
+
+    // With a probed 720p source the transcode level is 3.1:
+    const resources720 = await streamManager.createTransports(router, ip, undefined);
+    await streamManager.createProducers(router, resources720, { width: 1280, height: 720 });
+    const video720 = resources720.videoTransport as MockTransport;
+    const codec720 = ((video720.produceCalls[0] ?? {}) as {
+      rtpParameters?: { codecs?: Array<{ parameters?: Record<string, unknown> }> };
+    }).rtpParameters?.codecs?.[0];
+    expect(codec720?.parameters?.["profile-level-id"]).toBe("42e01f");
+  });
+
+  it("[REQ-002] should declare the source profile-level-id in copy mode (High 4.0)", async () => {
+    const router = createMockRouter();
+    const { ip } = ctx.actions.voice.getListenInfo();
+
+    const resources = await streamManager.createTransports(router, ip, undefined);
+    await streamManager.createProducers(router, resources, {
+      mode: "copy",
+      profile: "High",
+      level: 40,
     });
+
+    const videoTransport = resources.videoTransport as MockTransport;
+    const codec = ((videoTransport.produceCalls[0] ?? {}) as {
+      rtpParameters?: { codecs?: Array<{ parameters?: Record<string, unknown> }> };
+    }).rtpParameters?.codecs?.[0];
+
+    // The measured source is High 4.0 (ffprobe: profile=High, level=40).
+    // It must NOT stay hardcoded at the Baseline 3.1 id anymore.
+    expect(codec?.parameters?.["profile-level-id"]).toBe("640028");
+    expect(codec?.parameters?.["profile-level-id"]).not.toBe("42e01f");
+    expect(codec?.parameters?.["packetization-mode"]).toBe(1);
+    expect(codec?.parameters?.["level-asymmetry-allowed"]).toBe(1);
+  });
+
+  it("[REQ-002] should declare the source profile-level-id in copy mode (Baseline 3.1)", async () => {
+    const router = createMockRouter();
+    const { ip } = ctx.actions.voice.getListenInfo();
+
+    const resources = await streamManager.createTransports(router, ip, undefined);
+    await streamManager.createProducers(router, resources, {
+      mode: "copy",
+      profile: "Baseline",
+      level: 31,
+    });
+
+    const videoTransport = resources.videoTransport as MockTransport;
+    const codec = ((videoTransport.produceCalls[0] ?? {}) as {
+      rtpParameters?: { codecs?: Array<{ parameters?: Record<string, unknown> }> };
+    }).rtpParameters?.codecs?.[0];
+
+    expect(codec?.parameters?.["profile-level-id"]).toBe("42e01f");
+  });
+
+  it("[REQ-002] should fall back to High 4.0 when the source profile is unknown", async () => {
+    const router = createMockRouter();
+    const { ip } = ctx.actions.voice.getListenInfo();
+
+    const resources = await streamManager.createTransports(router, ip, undefined);
+    await streamManager.createProducers(router, resources, { mode: "copy" });
+
+    const videoTransport = resources.videoTransport as MockTransport;
+    const codec = ((videoTransport.produceCalls[0] ?? {}) as {
+      rtpParameters?: { codecs?: Array<{ parameters?: Record<string, unknown> }> };
+    }).rtpParameters?.codecs?.[0];
+
+    expect(codec?.parameters?.["profile-level-id"]).toBe("640028");
   });
 
   // --- REQ-015: Track channel state ---
@@ -196,5 +262,97 @@ describe("StreamManager", () => {
     expect(audioCall.rtpParameters?.codecs?.[0]?.payloadType).toBe(110);
     expect(producers.videoPayloadType).toBe(102);
     expect(producers.audioPayloadType).toBe(110);
+  });
+
+  // --- REQ-002: Router codec selection by profile-level-id ---
+
+  const captureWarn = async (fn: () => Promise<void>): Promise<string[]> => {
+    const warnings: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      await fn();
+    } finally {
+      console.warn = original;
+    }
+    return warnings;
+  };
+
+  it("[REQ-002] should pick the router H264 entry whose profile-level-id matches the bitstream", async () => {
+    const router = createMockRouter({
+      codecs: [
+        {
+          mimeType: "video/H264",
+          preferredPayloadType: 100,
+          clockRate: 90000,
+          parameters: { "packetization-mode": 1, "profile-level-id": "42e01f" },
+        },
+        {
+          mimeType: "video/H264",
+          preferredPayloadType: 101,
+          clockRate: 90000,
+          parameters: { "packetization-mode": 1, "profile-level-id": "640028" },
+        },
+        {
+          mimeType: "audio/opus",
+          preferredPayloadType: 111,
+          clockRate: 48000,
+          channels: 2,
+          parameters: { minptime: 10, useinbandfec: 1 },
+        },
+      ],
+    });
+    const { ip } = ctx.actions.voice.getListenInfo();
+
+    const resources = await streamManager.createTransports(router, ip, undefined);
+    const producers = await streamManager.createProducers(router, resources, {
+      mode: "copy",
+      profile: "High",
+      level: 40,
+    });
+
+    const videoTransport = resources.videoTransport as MockTransport;
+    const videoCall = (videoTransport.produceCalls[0] ?? {}) as {
+      rtpParameters?: { codecs?: Array<{ payloadType?: number; parameters?: Record<string, unknown> }> };
+    };
+
+    // High 4.0 must select PT 101, not the first H264 entry (100, Baseline).
+    expect(videoCall.rtpParameters?.codecs?.[0]?.payloadType).toBe(101);
+    expect(producers.videoPayloadType).toBe(101);
+    expect(videoCall.rtpParameters?.codecs?.[0]?.parameters?.["profile-level-id"]).toBe("640028");
+  });
+
+  it("[REQ-002] should warn with both values when no router H264 entry matches", async () => {
+    const router = createMockRouter({
+      codecs: [
+        {
+          mimeType: "video/H264",
+          preferredPayloadType: 100,
+          clockRate: 90000,
+          parameters: { "packetization-mode": 1, "profile-level-id": "42e01f" },
+        },
+      ],
+    });
+    const { ip } = ctx.actions.voice.getListenInfo();
+
+    const resources = await streamManager.createTransports(router, ip, undefined);
+    let producers: Awaited<ReturnType<StreamManager["createProducers"]>> | undefined;
+    const warnings = await captureWarn(async () => {
+      producers = await streamManager.createProducers(router, resources, {
+        mode: "copy",
+        profile: "High",
+        level: 40,
+      });
+    });
+
+    // Falls back to the only entry, but never silently: the warning names the
+    // declared (640028) and offered (42e01f) ids.
+    expect(producers?.videoPayloadType).toBe(100);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("640028");
+    expect(warnings[0]).toContain("42e01f");
+    expect(warnings[0]).toContain("WARNING");
   });
 });

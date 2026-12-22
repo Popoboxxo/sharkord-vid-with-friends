@@ -25,15 +25,15 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 ## Known Issues & Limitations (Alpha)
 
-- **Audio/video sync** can drift during long playback sessions
-- **Auto-advance** may occasionally hang between queue items
-- **Pause/resume** does not always restore the stream cleanly
-- **Hybrid-sync mode** (client-side YouTube player) is experimental and largely untested
-- **Queue operations** (skip, remove) can produce race conditions under load
-- **Error handling** is minimal — invalid URLs or network issues may cause silent failures
-- **UI components** (NowPlaying badge, Queue panel) may not update in real-time
-- **Volume control** changes may not take effect until the next track
-- **No reconnection logic** — if the Mediasoup transport drops, a manual `/vid-stop` + replay is needed
+- **UI components** poll the server state every 3–5 seconds
+- **Live volume** applies immediately only when the item's download is cached
+  (restart at the current position); otherwise it takes effect with the next video
+- **Reconnect** is a restart at the current position when a producer closes
+  (checked every 5 s), not an in-place transport recovery
+- **Seek** reuses a completed download from the cache (max 6 files, 6 h); seeking
+  before the download finished downloads the item again
+- A failed `/vid-watch` is reported as a plugin message in the channel; there is
+  no retry button in the UI
 
 ## Features
 
@@ -48,7 +48,7 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `/vid-watch` | `<query>` (string) | Play a YouTube video (URL or search query). Rejected if another video is already active in the same channel. |
+| `/vid-watch` | `<query>` (string) | Play a YouTube video (URL or search query). Rejected if another video is already active in the same channel. Resumes at the last saved position; append `--from-start` (or `restart`) to start from the beginning. |
 | `/vid-queue` | — | Display the current video queue with durations. |
 | `/vid-skip` | — | Skip the current video and play the next in queue. |
 | `/vid-remove` | `<position>` (number) | Remove a video from the queue by position (use `/vid-queue` to see positions). |
@@ -56,9 +56,9 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | `/vid-nowplaying` | — | Show the currently playing video. |
 | `/vid-pause` | — | Pause or resume the current video (toggles state). |
 | `/vid-resume` | — | Resume a paused video (only works when paused). |
-| `/vid-volume` | `<level>` (number) | Set the playback volume (0–100). Applies to the next video. |
+| `/vid-volume` | `<level>` (number, optional) | Set the playback volume (0–100, `75%` also works). Applies to the next video. Without a level it reports the current one. |
 | `/vid-history` | — | Show the last 10 played videos in the channel. |
-| `/vid-debug-cache` | — | List debug cache files (video/audio) for inspection. Debug Mode must be enabled. |
+| `/vid-debug-cache` | — | List debug cache files (video/audio) for inspection. |
 | `/vid-bugreport` | `<description>` (string) | Create an anonymized GitHub issue with debug info and logs. |
 
 ## Settings
@@ -70,32 +70,53 @@ Server-side streaming via **yt-dlp → ffmpeg → Mediasoup RTP** guarantees fra
 | **Audio Bitrate** | Number | `128` | Audio bitrate (kbps) for RTP streaming (e.g., 128, 192) |
 | **Default Volume** | Number | `75` | Default playback volume (0-100) |
 | **Full Download Mode** | Boolean | `false` | If enabled, wait for full video download before playback; if disabled, play during download |
-| **Debug Mode** | Boolean | `false` | Enable detailed logging for debugging stream lifecycle, ffmpeg, and yt-dlp (REQ-026) |
+| **Video Pipeline** | Select | `transcode` | `transcode` re-encodes (libx264 Baseline, works everywhere); `copy` passes the source bitstream through (cheapest CPU, the source profile must be playable) |
+| **Low Latency** | Boolean | `false` | Transcode only: force a 1 s keyframe grid so viewer HLS segments really are 1 s. Does nothing in copy mode (see below) |
 
-### Debug Mode (REQ-026)
+### Viewer latency: copy mode is bounded by the source GOP
 
-When enabled, the plugin outputs detailed logs for:
+The viewer player gets its stream as HLS. ffmpeg only ends an HLS segment on a
+keyframe, so with `-hls_time 1` the *real* segment length is the distance
+between two keyframes:
+
+| Pipeline | Keyframes | Measured segment duration |
+|----------|-----------|---------------------------|
+| `copy` | inherited from the source (YouTube: ~8 s GOP) | **8 s** (`#EXT-X-TARGETDURATION:8`) |
+| `transcode` | x264 default (~10 s) | **10 s** |
+| `transcode` + Low Latency | forced every 25 frames (`-g 25 -keyint_min 25`) | **1 s** (`#EXT-X-TARGETDURATION:1`) |
+
+So in copy mode `-hls_time 1` is physically unenforceable: ffmpeg cannot cut
+between two keyframes without decoding and re-encoding, which is exactly what
+copy mode avoids. Lowest latency therefore costs CPU: switch the pipeline to
+`transcode` and enable Low Latency. Copy mode stays the cheapest option and is
+the right choice when ~8 s of buffer is acceptable.
+
+### Debug Output (REQ-026)
+
+There is no plugin-side debug switch. All diagnostics go through the SDK-2
+logger (`ctx.logger.log` / `ctx.logger.debug` / `ctx.logger.error`) and the
+Sharkord host decides what it keeps: every `debug` entry lands in the
+per-plugin log ring buffer (1000 entries) and the server console.
+
+Diagnostics cover:
 - Video resolution (yt-dlp queries and results)
 - Stream lifecycle (start, stop, auto-advance)
 - FFmpeg commands and exit codes
 - RTP transport setup (ports, SSRCs)
 - Queue operations (add, skip, remove)
-- User actions (play, pause, volume changes)
 
 **Usage:**
-1. Enable in plugin settings: `Debug Mode` → `true`
-2. Restart the voice channel or plugin
-3. Execute commands (e.g., `/vid-watch eggs`)
-4. Check Sharkord logs for `[DEBUG]` prefixed messages
+1. Execute commands (e.g., `/vid-watch eggs`)
+2. Check Sharkord logs (plugin log view or server console) for `debug` entries
+
+Signed CDN URLs are redacted before logging (origin + path + length only), so
+no stream tokens end up in the log.
 
 **Example Debug Output:**
 ```
-[DEBUG] [/vid-watch] User 42 requested: eggs in channel 3
-[DEBUG] [/vid-watch] Converted to search query: ytsearch:eggs
-[DEBUG] [/vid-watch] Starting playback immediately for channel 3
-[DEBUG:stream:3] [RTP Setup] Video: rtp://127.0.0.1:56802
-[DEBUG:stream:3] [RTP Setup] Audio: rtp://127.0.0.1:49369
-[DEBUG:stream:3] [FFmpeg Command] /path/to/ffmpeg -hide_banner ...
+[watch] Resolving: https://youtube.com/watch (39 chars, query keys redacted: v)
+[stream:3] [SYNC] VIDEO ready (1/2)
+[stream:3] [RTP Config] PT=96, SSRC=123456, dest=rtp://127.0.0.1:56802
 ```
 
 ## Tech Stack

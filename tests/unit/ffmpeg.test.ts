@@ -9,6 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   buildVideoStreamArgs,
+  buildVideoCopyArgs,
   buildAudioStreamArgs,
   normalizeVolume,
   normalizeBitrate,
@@ -48,7 +49,7 @@ describe("ffmpeg", () => {
       expect(args).toContain("123456");
     });
 
-    it("[REQ-002] should include video-only flag (no audio)", () => {
+    it("[REQ-002] should map video only for the RTP output", () => {
       const args = buildVideoStreamArgs({
         inputPath: "/tmp/video.mp4",
         rtpHost: "127.0.0.1",
@@ -58,7 +59,13 @@ describe("ffmpeg", () => {
         bitrate: "2000k",
       });
 
-      expect(args).toContain("-an"); // no audio
+      // An explicit map per output is what keeps audio out of the RTP muxer;
+      // a global `-an` would also mute the viewer HLS output.
+      const rtp = args.findIndex((a) => a.includes("127.0.0.1:40001"));
+      expect(rtp).toBeGreaterThan(-1);
+      expect(args.slice(0, rtp)).toContain("-map");
+      expect(args.slice(0, rtp)).toContain("0:v:0");
+      expect(args.slice(0, rtp)).not.toContain("1:a:0");
     });
 
     it("[REQ-002] should use inputPath for file input", () => {
@@ -114,7 +121,11 @@ describe("ffmpeg", () => {
       });
 
       expect(args).toContain("-fflags");
-      expect(args).toContain("+genpts");
+      expect(args).toContain("+genpts+discardcorrupt");
+      // The source file may still be growing: a damaged tail must be dropped,
+      // not treated as a fatal input error.
+      expect(args).toContain("-err_detect");
+      expect(args[args.indexOf("-err_detect") + 1]).toBe("ignore_err");
     });
 
     it("[REQ-002] should use H264 encoding with frequent keyframes", () => {
@@ -153,6 +164,73 @@ describe("ffmpeg", () => {
 
       expect(args).toContain("-loglevel");
       expect(args).toContain("info");
+    });
+  });
+
+  // --- REQ-002: Video RTP copy (passthrough) args ---
+
+  describe("buildVideoCopyArgs", () => {
+    it("[REQ-002] should copy the H.264 bitstream instead of re-encoding", () => {
+      const args = buildVideoCopyArgs({
+        inputPath: "/tmp/video.ts",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+      });
+
+      expect(args).toContain("-c:v");
+      expect(args[args.indexOf("-c:v") + 1]).toBe("copy");
+      expect(args).not.toContain("libx264");
+      // Annex-B conversion for RTP when the input container is MP4-style.
+      expect(args).toContain("-bsf:v");
+      expect(args[args.indexOf("-bsf:v") + 1]).toBe("h264_mp4toannexb");
+      expect(args).toContain("-f");
+      expect(args).toContain("rtp");
+      expect(args.some((a) => a.includes("127.0.0.1:40001"))).toBe(true);
+      expect(args).toContain("-payload_type");
+      expect(args).toContain("96");
+      expect(args).toContain("-ssrc");
+      expect(args).toContain("123456");
+      // The RTP output maps video only; audio comes from the second input and
+      // exists only in the viewer HLS output.
+      const rtp = args.findIndex((a) => a.includes("127.0.0.1:40001"));
+      expect(args.slice(0, rtp)).toContain("0:v:0");
+      expect(args.slice(0, rtp)).not.toContain("1:a:0");
+    });
+
+    it("[REQ-002] should never force CFR on a copied bitstream", () => {
+      const args = buildVideoCopyArgs({
+        inputPath: "/tmp/video.ts",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+      });
+
+      // Dropping/duplicating frames is only safe for an encoder that
+      // re-timestamps; a copied stream must pass timestamps through.
+      expect(args[args.indexOf("-fps_mode") + 1]).toBe("passthrough");
+      expect(args).not.toContain("cfr");
+      expect(args).toContain("-avoid_negative_ts");
+      expect(args[args.indexOf("-avoid_negative_ts") + 1]).toBe("make_zero");
+    });
+
+    it("[REQ-002] should pass an input-side seek when starting at an offset", () => {
+      const args = buildVideoCopyArgs({
+        inputPath: "/tmp/video.ts",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+        startOffsetSeconds: 42,
+      });
+
+      expect(args.indexOf("-ss")).toBeLessThan(args.indexOf("-i"));
+      expect(args[args.indexOf("-ss") + 1]).toBe("42");
     });
   });
 
@@ -281,7 +359,7 @@ describe("ffmpeg", () => {
       });
 
       expect(args).toContain("-fflags");
-      expect(args).toContain("+genpts");
+      expect(args).toContain("+genpts+discardcorrupt");
     });
 
     it("[REQ-002] should include probesize for fragmented MP4 detection", () => {
@@ -585,5 +663,125 @@ describe("ffmpeg", () => {
       expect(name).toContain("H6P3kJ8nrR8");
       expect(name).toContain("1700000000000");
     });
+  });
+
+  // --- Seek: input-side offset ---
+
+  describe("startOffsetSeconds (seek)", () => {
+    it("should put -ss before -i for video when seeking", () => {
+      const args = buildVideoStreamArgs({
+        inputPath: "/tmp/video.mp4",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+        startOffsetSeconds: 42,
+      });
+
+      const ss = args.indexOf("-ss");
+      expect(ss).toBeGreaterThanOrEqual(0);
+      expect(args[ss + 1]).toBe("42");
+      expect(ss).toBeLessThan(args.indexOf("-i"));
+    });
+
+    it("should put -ss before -i for audio when seeking", () => {
+      const args = buildAudioStreamArgs({
+        inputPath: "/tmp/audio.webm",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40002,
+        payloadType: 111,
+        ssrc: 789012,
+        bitrate: "128k",
+        volume: 0.5,
+        startOffsetSeconds: 12.5,
+      });
+
+      const ss = args.indexOf("-ss");
+      expect(ss).toBeGreaterThanOrEqual(0);
+      expect(args[ss + 1]).toBe("12.5");
+      expect(ss).toBeLessThan(args.indexOf("-i"));
+    });
+
+    it("should omit -ss at the start of the video", () => {
+      const args = buildVideoStreamArgs({
+        inputPath: "/tmp/video.mp4",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40001,
+        payloadType: 96,
+        ssrc: 123456,
+        bitrate: "2000k",
+        startOffsetSeconds: 0,
+      });
+
+      expect(args).not.toContain("-ss");
+    });
+
+    it("should ignore a negative offset", () => {
+      const args = buildAudioStreamArgs({
+        inputPath: "/tmp/audio.webm",
+        rtpHost: "127.0.0.1",
+        rtpPort: 40002,
+        payloadType: 111,
+        ssrc: 789012,
+        bitrate: "128k",
+        volume: 1,
+        startOffsetSeconds: -3,
+      });
+
+      expect(args).not.toContain("-ss");
+    });
+  });
+});
+
+describe("viewer HLS output", () => {
+  const base = {
+    inputPath: "/tmp/v.mp4",
+    rtpHost: "127.0.0.1",
+    rtpPort: 40000,
+    payloadType: 96,
+    ssrc: 123,
+    bitrate: "3000k",
+  };
+
+  it("carries its own audio track when an audio source is given", () => {
+    const args = buildVideoStreamArgs({
+      ...base,
+      hlsOutputDir: "/data/vid-hls/13",
+      hlsAudioSource: "https://example.invalid/audio.m4a",
+    });
+
+    // second input for the player copy
+    expect(args.filter((a) => a === "https://example.invalid/audio.m4a")).toHaveLength(1);
+    // explicit audio mapping only for the HLS output (everything after the RTP URL)
+    const rtp = args.findIndex((a) => a.includes("127.0.0.1:40000"));
+    const hls = args.slice(rtp + 1);
+    expect(hls).toContain("-map");
+    expect(hls[hls.indexOf("-map") + 1]).toBe("0:v:0");
+    expect(hls[hls.indexOf("-map", hls.indexOf("-map") + 1) + 1]).toBe("1:a:0?");
+    expect(hls).toContain("aac");
+    // the room's RTP output stays video-only
+    expect(args.slice(0, rtp)).toContain("0:v:0");
+    expect(args.slice(0, rtp)).not.toContain("1:a:0");
+  });
+
+  it("stays video-only without an audio source", () => {
+    const args = buildVideoStreamArgs({ ...base, hlsOutputDir: "/data/vid-hls/13" });
+    expect(args).not.toContain("1:a:0");
+    expect(args).toContain("-f");
+  });
+
+  it("copy mode serves the player too, without re-encoding", () => {
+    const args = buildVideoCopyArgs({ ...base, hlsOutputDir: "/data/vid-hls/13" });
+    const hlsAt = args.findIndex((a) => a === "hls");
+    expect(hlsAt).toBeGreaterThan(-1);
+    expect(args).toContain("-hls_time");
+    expect(args[args.indexOf("-hls_time") + 1]).toBe("1");
+    // Everything after the RTP URL belongs to the HLS output. It must copy the
+    // bitstream: output options do not carry over from the first output.
+    const rtp = args.findIndex((a) => a.includes("127.0.0.1:40000"));
+    expect(args.slice(rtp)).toContain("-c:v");
+    expect(args[args.lastIndexOf("-c:v") + 1]).toBe("copy");
+    expect(args.slice(rtp)).not.toContain("libx264");
   });
 });

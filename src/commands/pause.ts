@@ -1,10 +1,15 @@
 /**
- * /pause — Toggle pause/resume of the current stream.
+ * /vid-pause — Toggle pause/resume of the current stream.
+ *
+ * Announces who paused ("Pausiert von X") once; a repeated pause by the same
+ * user stays silent.
  *
  * Referenced by: REQ-013
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import type { SyncController } from "../sync/sync-controller";
+import { hostOnlyError } from "./guards";
+import type { AttributionTracker } from "../usecases/attribution";
 
 type StreamControlLike = {
   pauseChannelStream: (channelId: number) => boolean;
@@ -23,11 +28,27 @@ type PluginContextLike = {
   };
 };
 
+export type PauseCommandDeps = {
+  syncController: SyncController;
+  streamControl?: StreamControlLike;
+  /** Optional: names the user in the announcement. */
+  attribution?: AttributionTracker;
+  /** Resolve a user id to a display name; falls back to the id. */
+  userName?: (userId: number) => string;
+};
+
+const nameOf = (deps: PauseCommandDeps, userId: number): string =>
+  deps.userName?.(userId) ?? `User ${userId}`;
+
 export const registerPauseCommand = (
   ctx: PluginContextLike,
   syncController: SyncController,
-  streamControl?: StreamControlLike
+  streamControl?: StreamControlLike,
+  attribution?: AttributionTracker,
+  userName?: (userId: number) => string
 ): void => {
+  const deps: PauseCommandDeps = { syncController, streamControl, attribution, userName };
+
   ctx.commands.register({
     name: "vid-pause",
     description: "Pause or resume the current video",
@@ -36,6 +57,9 @@ export const registerPauseCommand = (
       if (!channelId) {
         throw new Error("You must be in a voice channel to pause.");
       }
+
+      const hostError = hostOnlyError(syncController, invoker, channelId);
+      if (hostError) return hostError;
 
       const isPlaying = syncController.isPlaying(channelId);
       const hasActiveStream = streamControl?.isActive?.(channelId) ?? false;
@@ -50,17 +74,23 @@ export const registerPauseCommand = (
           throw new Error("Could not resume stream: no active stream resources found.");
         }
         syncController.setPaused(channelId, false);
-        return "Resumed playback.";
+        const line = attribution?.attribute(channelId, "resume", invoker.userId, nameOf(deps, invoker.userId));
+        return line ? `Resumed playback. ${line}` : "Resumed playback.";
       }
 
       const paused = streamControl?.pauseChannelStream(channelId) ?? true;
+      syncController.setPaused(channelId, true);
+      const line = attribution?.attribute(channelId, "pause", invoker.userId, nameOf(deps, invoker.userId));
+      const announcement = line ? ` ${line}` : "";
+
       if (!paused) {
-        throw new Error("Could not pause stream: no active stream resources found.");
+        // The pipeline is still resolving or downloading, so there are no
+        // producers to pause yet. Remember the intent instead of failing the
+        // command: streaming.ts pauses the pipeline as soon as it goes live.
+        return `Playback will be paused as soon as the video starts.${announcement}`;
       }
 
-      syncController.setPaused(channelId, true);
-      return "Paused playback.";
+      return `Paused playback.${announcement}`;
     },
   });
 };
-

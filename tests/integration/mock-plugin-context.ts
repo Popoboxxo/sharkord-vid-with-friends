@@ -9,6 +9,8 @@
 
 // ---- Minimal type re-declarations to avoid importing @sharkord/plugin-sdk ----
 
+import { MemoryStorage } from "../../src/usecases/storage";
+
 export type TCommandArg = {
   name: string;
   description?: string;
@@ -206,9 +208,12 @@ export const createMockRouter = (
 
 export type MockPluginContext = {
   path: string;
-  log: (...args: unknown[]) => void;
-  debug: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
+  dataPath: string;
+  logger: {
+    log: (...args: unknown[]) => void;
+    debug: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+  };
 
   /** All log entries recorded (for assertions) */
   logs: { level: "log" | "debug" | "error"; args: unknown[] }[];
@@ -267,6 +272,30 @@ export type MockPluginContext = {
     /** Number of enable() calls (for assertions) */
     enableCalls: number;
   };
+
+  http: {
+    /** SDK 2: plugin routes served under /plugins/<pluginId>. */
+    register: (method: string, routePath: string, handler: unknown, options?: unknown) => void;
+    get: (routePath: string, handler: unknown, options?: unknown) => void;
+    post: (routePath: string, handler: unknown, options?: unknown) => void;
+    /** Every registered route (for assertions + invocation) */
+    registered: Map<string, { method: string; path: string; handler: unknown; options?: unknown }>;
+  };
+
+  /** SDK 2 server-wide key/value storage (survives restarts in the host). */
+  storage: MemoryStorage;
+
+  /** Channel messages the plugin posts (announcements). */
+  messages: {
+    send: (channelId: number, content: string) => Promise<{ messageId: number }>;
+    sent: Array<{ channelId: number; content: string }>;
+  };
+
+  /** User directory for display names. */
+  users: {
+    list: () => Promise<Array<{ id: number; name: string }>>;
+    directory: Array<{ id: number; name: string }>;
+  };
 };
 
 export const createMockPluginContext = (): MockPluginContext => {
@@ -284,19 +313,35 @@ export const createMockPluginContext = (): MockPluginContext => {
   const settingsStore = new Map<string, string | number | boolean>();
   const joinAttempts: number[] = [];  /* REQ-053: Track join attempts separate from voice */
 
+  const registeredHttpRoutes = new Map<
+    string,
+    { method: string; path: string; handler: unknown; options?: unknown }
+  >();
+
+  const storage = new MemoryStorage();
+  const sentMessages: Array<{ channelId: number; content: string }> = [];
+  const userDirectory = [
+    { id: 1, name: "Admin" },
+    { id: 2, name: "Zuschauer" },
+  ];
   let streamIdCounter = 0;
 
   const ctx: MockPluginContext = {
     path: "/mock/plugin/path",
+    dataPath: "/mock/plugin/data",
 
-    log(...args: unknown[]) {
-      logs.push({ level: "log", args });
-    },
-    debug(...args: unknown[]) {
-      logs.push({ level: "debug", args });
-    },
-    error(...args: unknown[]) {
-      logs.push({ level: "error", args });
+    // Mirrors the SDK-2 surface: only the logger namespace exists, and it is
+    // the single sink the recorded `logs` array observes.
+    logger: {
+      log(...args: unknown[]) {
+        logs.push({ level: "log", args });
+      },
+      debug(...args: unknown[]) {
+        logs.push({ level: "debug", args });
+      },
+      error(...args: unknown[]) {
+        logs.push({ level: "error", args });
+      },
     },
     logs,
 
@@ -401,6 +446,36 @@ export const createMockPluginContext = (): MockPluginContext => {
       get enableCalls() {
         return enableCalls;
       },
+    },
+
+    http: {
+      register(method: string, routePath: string, handler: unknown, options?: unknown) {
+        registeredHttpRoutes.set(`${method.toUpperCase()} ${routePath}`, { method, path: routePath, handler, options });
+      },
+      get(routePath: string, handler: unknown, options?: unknown) {
+        this.register("GET", routePath, handler, options);
+      },
+      post(routePath: string, handler: unknown, options?: unknown) {
+        this.register("POST", routePath, handler, options);
+      },
+      registered: registeredHttpRoutes,
+    },
+
+    storage,
+
+    messages: {
+      async send(channelId: number, content: string) {
+        sentMessages.push({ channelId, content });
+        return { messageId: sentMessages.length };
+      },
+      sent: sentMessages,
+    },
+
+    users: {
+      async list() {
+        return [...userDirectory];
+      },
+      directory: userDirectory,
     },
   };
 

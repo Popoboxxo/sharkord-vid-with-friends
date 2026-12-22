@@ -5,6 +5,7 @@
  */
 
 import path from "path";
+import { activeCookiesPath } from "../services/ytdlp-cookies";
 import { existsSync, mkdirSync } from "fs";
 import { getFfmpegPath, normalizeVolume, extractYouTubeId, buildTempFilePath } from "./ffmpeg-utils";
 import { buildYtDlpDownloadCmd } from "./ffmpeg-config";
@@ -38,7 +39,7 @@ export const spawnFfmpegForHLS = async (
   const ffmpegPath = getFfmpegPath();
   const binDir = path.dirname(ffmpegPath);
   const ytDlpPath = path.join(binDir, "yt-dlp");
-  const cookiesPath = path.join(binDir, "cookies.txt");
+  const cookiesPath = activeCookiesPath(binDir);
   const normVolume = normalizeVolume(volume);
 
   loggers.log?.(tag, "[Starting HLS with temp-file method]");
@@ -61,7 +62,7 @@ export const spawnFfmpegForHLS = async (
     sourceUrl: videoUrl,
     youtubeUrl,
     streamType: "video",
-    cookiesPath: existsSync(cookiesPath) ? cookiesPath : undefined,
+    cookiesPath,
     debug: false,
     outputPath: tempVideoFile,
   });
@@ -72,7 +73,7 @@ export const spawnFfmpegForHLS = async (
     sourceUrl: audioUrl,
     youtubeUrl,
     streamType: "audio",
-    cookiesPath: existsSync(cookiesPath) ? cookiesPath : undefined,
+    cookiesPath,
     debug: false,
     outputPath: tempAudioFile,
   });
@@ -119,7 +120,7 @@ export const spawnFfmpegForHLS = async (
   let videoReady = false;
   let audioReady = false;
 
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 900; i++) {
     if (!videoReady && existsSync(tempVideoFile)) {
       const size = Bun.file(tempVideoFile).size;
       if (size > 10000) {
@@ -139,7 +140,7 @@ export const spawnFfmpegForHLS = async (
   }
 
   if (!videoReady || !audioReady) {
-    loggers.error?.(tag, "Download timeout — files not ready after 30s");
+    loggers.error?.(tag, "Download timeout — files not ready after 90s");
     try { ytDlpVideo.kill("SIGTERM"); } catch { /* */ }
     try { ytDlpAudio.kill("SIGTERM"); } catch { /* */ }
     throw new Error(`${tag}: Download failed — temp files not ready`);

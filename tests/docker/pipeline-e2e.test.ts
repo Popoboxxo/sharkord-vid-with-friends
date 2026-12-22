@@ -154,7 +154,7 @@ describe("Pipeline E2E", () => {
         debugEnabled: true,
         loggers,
         onProgressTimeSeconds: (seconds) => { videoStreamedSeconds = seconds; },
-        onEnd: resolve,
+        onEnd: () => resolve(),
       };
       spawnFfmpeg(opts).catch((err: unknown) => {
         loggers.error("spawnFfmpeg video error:", String(err));
@@ -181,7 +181,7 @@ describe("Pipeline E2E", () => {
         debugEnabled: true,
         loggers,
         onProgressTimeSeconds: (seconds) => { audioStreamedSeconds = seconds; },
-        onEnd: resolve,
+        onEnd: () => resolve(),
       };
       spawnFfmpeg(opts).catch((err: unknown) => {
         loggers.error("spawnFfmpeg audio error:", String(err));
@@ -265,7 +265,7 @@ describe("Pipeline E2E", () => {
         debugEnabled: true,
         loggers,
         onProgressTimeSeconds: (seconds) => { videoStreamedSeconds = seconds; },
-        onEnd: resolve,
+        onEnd: () => resolve(),
       };
       spawnFfmpeg(opts).catch((err: unknown) => {
         loggers.error("spawnFfmpeg video error:", String(err));
@@ -292,7 +292,7 @@ describe("Pipeline E2E", () => {
         debugEnabled: true,
         loggers,
         onProgressTimeSeconds: (seconds) => { audioStreamedSeconds = seconds; },
-        onEnd: resolve,
+        onEnd: () => resolve(),
       };
       spawnFfmpeg(opts).catch((err: unknown) => {
         loggers.error("spawnFfmpeg audio error:", String(err));
