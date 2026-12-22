@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-22
+
+### Changed
+
+- **Schemas across the plugin suite**: `vid-*` admin commands (`vid-cookies`,
+  `vid-install-deps`, `vid-bugreport`, `vid-debug-cache`) now declare
+  `requires: MANAGE_PLUGINS` in addition to the in-handler check, using a shared
+  `utils/permissions.ts` helper (`isPluginAdmin`, `ADMIN_ONLY_MESSAGE`).
+  `vid-bugreport` and `vid-debug-cache` now require admin rights at all.
+- New settings `ffmpegPath` (override path; empty = auto) and
+  `ffmpegTimeoutMin` (clamped 1-60, default 10) to match the dependency schema of
+  the other suite plugins; `vid-install-deps` honours the timeout setting and
+  marks its reply ephemeral.
+- Settings wording: `githubToken` name/description now German like the rest.
+
 ## [0.5.12] - 2026-12-22
 
 ### Added

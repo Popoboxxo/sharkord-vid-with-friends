@@ -7,23 +7,26 @@
  */
 import type { TInvokerContext } from "@sharkord/plugin-sdk";
 import { clearCookies, readCookiesStatus } from "../services/ytdlp-cookies";
+import { ADMIN_ONLY_MESSAGE, ADMIN_PERMISSION, isPluginAdmin } from "../utils/permissions";
 
 type PluginContextLike = {
   commands: {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
+      requires?: string;
       args?: Array<{ name: string; description?: string; type: "string" | "number"; required?: boolean }>;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
-  permissions: { userCan: (userId: number, permission: unknown) => Promise<boolean> };
+  permissions?: { userCan?: (userId: number, permission: unknown) => Promise<boolean> };
 };
 
 export const registerCookiesCommand = (ctx: PluginContextLike): void => {
   ctx.commands.register<{ action?: string }>({
     name: "vid-cookies",
     description: "Show or clear the YouTube cookies used for playback (admin).",
+    requires: ADMIN_PERMISSION,
     args: [
       {
         name: "action",
@@ -33,8 +36,7 @@ export const registerCookiesCommand = (ctx: PluginContextLike): void => {
       },
     ],
     executes: async (invoker, args) => {
-      const allowed = await ctx.permissions.userCan(Number(invoker.userId), "MANAGE_PLUGINS");
-      if (!allowed) return "You do not have access to this command.";
+      if (!(await isPluginAdmin(ctx, invoker.userId))) return ADMIN_ONLY_MESSAGE;
 
       const action = String(args?.action ?? "status").toLowerCase();
       if (action === "clear") {

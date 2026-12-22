@@ -61,6 +61,7 @@ export type EffectivePluginSettings = {
   lowLatency: boolean;
   /** YouTube cookies from the plugin settings (secret field), may be empty. */
   youtubeCookies: string;
+  ffmpegPath: string;
 };
 
 export type EffectiveSettingsSnapshot = {
@@ -72,6 +73,7 @@ export type EffectiveSettingsSnapshot = {
   lowLatency: boolean;
   /** YouTube cookies for yt-dlp, entered in the plugin settings (secret). */
   youtubeCookies: string;
+  ffmpegPath: string;
 };
 
 // ---- State ----
@@ -148,6 +150,9 @@ export const extractRuntimeSettingOverrides = (eventPayload: unknown): Partial<E
     if (key === "youtubeCookies") {
       override.youtubeCookies = String(value ?? "");
     }
+    if (key === "ffmpegPath") {
+      override.ffmpegPath = String(value ?? "");
+    }
   };
 
   if (typeof payload.key === "string" && "value" in payload) {
@@ -182,6 +187,8 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
   const resolvedLowLatency = runtimeSettingsOverrides.lowLatency ?? rawLowLatency;
   const rawYoutubeCookies = getSettingValue(ctx, "youtubeCookies");
   const resolvedYoutubeCookies = runtimeSettingsOverrides.youtubeCookies ?? rawYoutubeCookies;
+  const rawFfmpegPath = getSettingValue(ctx, "ffmpegPath");
+  const resolvedFfmpegPath = runtimeSettingsOverrides.ffmpegPath ?? rawFfmpegPath;
 
   const videoBitrateKbps = Number.isFinite(resolvedVideoBitrate)
     ? clampNumber(Number(resolvedVideoBitrate), 1000, 12000)
@@ -203,6 +210,7 @@ export const resolveEffectiveSettings = (ctx: PluginContext): EffectivePluginSet
     videoPipelineMode: resolvedVideoPipelineMode,
     lowLatency: parseBooleanSetting(resolvedLowLatency, false),
     youtubeCookies: typeof resolvedYoutubeCookies === "string" ? resolvedYoutubeCookies : "",
+    ffmpegPath: typeof resolvedFfmpegPath === "string" ? resolvedFfmpegPath : "",
   };
 };
 
@@ -214,6 +222,7 @@ export const toSettingsSnapshot = (effective: EffectivePluginSettings): Effectiv
   videoPipelineMode: effective.videoPipelineMode,
   lowLatency: effective.lowLatency,
   youtubeCookies: effective.youtubeCookies,
+  ffmpegPath: effective.ffmpegPath,
 });
 
 export const diffSettingsSnapshot = (

@@ -209,6 +209,7 @@ export const createMockRouter = (
 export type MockPluginContext = {
   path: string;
   dataPath: string;
+  permissions: { userCan: (userId: number, permission: unknown) => Promise<boolean> };
   logger: {
     log: (...args: unknown[]) => void;
     debug: (...args: unknown[]) => void;
@@ -329,6 +330,7 @@ export const createMockPluginContext = (): MockPluginContext => {
   const ctx: MockPluginContext = {
     path: "/mock/plugin/path",
     dataPath: "/mock/plugin/data",
+    permissions: { userCan: async () => true },
 
     // Mirrors the SDK-2 surface: only the logger namespace exists, and it is
     // the single sink the recorded `logs` array observes.
