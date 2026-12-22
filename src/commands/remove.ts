@@ -14,6 +14,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -26,6 +27,7 @@ export const registerRemoveCommand = (
 ): void => {
   ctx.commands.register<{ position: number }>({
     name: "vid-remove",
+    ephemeral: false,
     description: "Remove a video from the queue by position",
     args: [
       {

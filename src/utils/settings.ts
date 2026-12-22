@@ -91,8 +91,8 @@ export function setRuntimeSettingsOverrides(overrides: Partial<EffectiveSettings
 
 // ---- Helpers ----
 
-export const clampNumber = (value: number, min: number, max: number): number =>
-  Math.max(min, Math.min(max, value));
+import { clampNumber } from "./numbers";
+export { clampNumber };
 
 export const parseBooleanSetting = (value: unknown, fallback: boolean): boolean => {
   if (typeof value === "boolean") return value;

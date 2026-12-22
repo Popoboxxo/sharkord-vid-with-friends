@@ -21,6 +21,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -35,6 +36,7 @@ export const registerScheduleCommand = (
 ): void => {
   ctx.commands.register<ScheduleCommandArgs>({
     name: "vid-schedule",
+    ephemeral: false,
     description:
       "Filmabend planen: /vid-schedule <HH:MM> [video-url...] füllt die Queue vorab und startet zur Uhrzeit. 'cancel' oder 'show' verwalten den Plan.",
     args: [

@@ -10,6 +10,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -21,6 +22,7 @@ export const registerHistoryCommand = (
 ): void => {
   ctx.commands.register({
     name: "vid-history",
+    ephemeral: false,
     description: "Show the last 10 played videos",
     executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;

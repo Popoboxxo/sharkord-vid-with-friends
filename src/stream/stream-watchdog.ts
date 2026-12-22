@@ -4,6 +4,7 @@
  * Referenced by: REQ-044
  */
 import type { ChannelStreamResources } from "../types/stream";
+import { errorMessage } from "../utils/error";
 
 export type WatchdogOptions = {
   expectedDurationSeconds: number;
@@ -106,7 +107,7 @@ export class StreamWatchdog {
       try {
         await onPrematureExit(retryCount);
       } catch (err) {
-        loggers.error("[watchdog] onPrematureExit callback threw:", err instanceof Error ? err.message : String(err));
+        loggers.error("[watchdog] onPrematureExit callback threw:", errorMessage(err));
       }
     }, pollIntervalMs);
 

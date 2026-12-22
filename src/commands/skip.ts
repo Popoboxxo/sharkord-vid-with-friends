@@ -17,6 +17,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -31,6 +32,7 @@ export const registerSkipCommand = (
 ): void => {
   ctx.commands.register({
     name: "vid-skip",
+    ephemeral: false,
     description: "Skip the current video",
     executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;

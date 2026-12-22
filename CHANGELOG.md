@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.14] - 2026-12-22
+
+### Changed
+
+- **Suite-Standard (siehe STANDARD.md):** explizites `ephemeral` an allen Befehlen (Admin-/private Ausgaben `true`,
+  oeffentliche Wiedergabe-Befehle `false`); Log-Praefix `[sharkord-vid-with-friends]`; `errorMessage`-Util;
+  `clampNumber` zentral in `utils/numbers.ts`; `DEPENDENCIES.md` + `STANDARD.md` aufgenommen.
+
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]

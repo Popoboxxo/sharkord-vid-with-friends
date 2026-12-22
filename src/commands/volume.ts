@@ -13,6 +13,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -24,6 +25,7 @@ export const registerVolumeCommand = (
 ): void => {
   ctx.commands.register<{ level?: number | string }>({
     name: "vid-volume",
+    ephemeral: false,
     description: "Set the playback volume (0-100), or show it when no level is given",
     args: [
       {

@@ -23,6 +23,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -51,6 +52,7 @@ export const registerPauseCommand = (
 
   ctx.commands.register({
     name: "vid-pause",
+    ephemeral: false,
     description: "Pause or resume the current video",
     executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;

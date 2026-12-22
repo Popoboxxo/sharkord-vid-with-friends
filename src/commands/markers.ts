@@ -16,6 +16,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -31,6 +32,7 @@ export const registerMarkerCommands = (
 ): void => {
   ctx.commands.register<{ name?: string }>({
     name: "vid-mark",
+    ephemeral: false,
     description: "Setzt an der aktuellen Position einen Marker mit Namen",
     args: [{ name: "name", description: "Name des Markers, z. B. 'ab hier nochmal'", type: "string", required: false }],
     executes: async (invoker, args) => {
@@ -46,6 +48,7 @@ export const registerMarkerCommands = (
 
   ctx.commands.register({
     name: "vid-marks",
+    ephemeral: false,
     description: "Listet alle Marker im aktuellen Video",
     executes: async (invoker) => {
       const channelId = invoker.currentVoiceChannelId;
@@ -59,6 +62,7 @@ export const registerMarkerCommands = (
 
   ctx.commands.register<{ index: number }>({
     name: "vid-jump",
+    ephemeral: false,
     description: "Springt zu einem Marker (für alle im Kanal)",
     args: [{ name: "index", description: "Nummer des Markers aus /vid-marks", type: "number", required: true }],
     executes: async (invoker, args) => {

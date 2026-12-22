@@ -8,6 +8,7 @@
  * Referenced by: REQ-041
  */
 import { readFileSync, existsSync } from "fs";
+import { errorMessage } from "../utils/error";
 import path from "path";
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
 import { ADMIN_ONLY_MESSAGE, ADMIN_PERMISSION, isPluginAdmin } from "../utils/permissions";
@@ -26,6 +27,7 @@ type PluginContextLike = {
       description?: string;
       requires?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -175,6 +177,7 @@ const postGitHubIssue = async (token: string, title: string, body: string): Prom
 export const registerBugReportCommand = (ctx: PluginContextLike): void => {
   ctx.commands.register<{ description: string }>({
     name: "vid-bugreport",
+    ephemeral: true,
     description: "Report a bug — creates an anonymized GitHub issue",
     requires: ADMIN_PERMISSION,
     args: [
@@ -215,7 +218,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
           ctx.logger.log(`[bugreport] Issue created: ${issueUrl}`);
           return { response: `Bug report submitted: ${issueUrl}` };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
+          const msg = errorMessage(err);
           ctx.logger.error("[bugreport] Failed to post GitHub issue:", msg);
           throw new Error(`Could not create GitHub issue: ${msg}`);
         }

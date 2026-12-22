@@ -12,6 +12,7 @@
  * Referenced by: REQ-001, REQ-004, REQ-053
  */
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
+import { errorMessage } from "../utils/error";
 import type { QueueManager } from "../queue/queue-manager";
 import type { SyncController } from "../sync/sync-controller";
 import { isYouTubeUrl, resolveVideo } from "../stream/yt-dlp";
@@ -27,6 +28,7 @@ type PluginContextLike = {
       name: string;
       description?: string;
       args?: TCommandArg[];
+      ephemeral?: boolean;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
@@ -54,6 +56,7 @@ export const registerPlayCommand = (
 ): void => {
   ctx.commands.register<{ query: string }>({
     name: "vid-watch",
+    ephemeral: false,
     description: "Play a YouTube video in the voice channel",
     args: [
       {
@@ -139,7 +142,7 @@ export const registerPlayCommand = (
           ctx.logger.debug(`[watch] Audio URL: ${redactUrl(resolved.audioUrl)}`);
         } catch (err) {
           ctx.logger.error(`[watch] Failed to resolve video:`, err);
-          await fail(err instanceof Error ? err.message : String(err));
+          await fail(errorMessage(err));
           return;
         }
 
@@ -180,7 +183,7 @@ export const registerPlayCommand = (
         try {
           await syncController.play(channelId);
         } catch (err) {
-          const errorMsg = err instanceof Error ? err.message : String(err);
+          const errorMsg = errorMessage(err);
           ctx.logger.error(`[watch] Failed to start stream:`, errorMsg);
           queueManager.remove(channelId, 1);
           syncController.setPlaying(channelId, false);

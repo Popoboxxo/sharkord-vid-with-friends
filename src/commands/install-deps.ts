@@ -57,7 +57,7 @@ export const registerInstallDepsCommand = (ctx: ContextLike, settings: SettingsL
         } catch {
           // Host refused the write: the admin can clear the gate by hand.
         }
-        ctx.logger?.log?.(`[Vid With Friends] Dependencies installiert: ${result.lines.join(" | ")}`);
+        ctx.logger?.log?.(`[sharkord-vid-with-friends] Dependencies installiert: ${result.lines.join(" | ")}`);
         return [
           "Dependencies installiert (geprueft: HTTPS, SHA-256, Testlauf -version):",
           ...result.lines.map((line) => `• ${line}`),
@@ -65,7 +65,7 @@ export const registerInstallDepsCommand = (ctx: ContextLike, settings: SettingsL
           'Das Freigabefeld "dependencyInstall" wurde wieder geleert.',
         ].join("\n");
       }
-      ctx.logger?.error?.(`[Vid With Friends] Dependency-Installation fehlgeschlagen: ${result.lines.join(" | ")}`);
+      ctx.logger?.error?.(`[sharkord-vid-with-friends] Dependency-Installation fehlgeschlagen: ${result.lines.join(" | ")}`);
       return [
         "Installation fehlgeschlagen:",
         ...result.lines.map((line) => `• ${line}`),

@@ -3,6 +3,7 @@
  */
 
 import path from "path";
+import { errorMessage } from "../utils/error";
 import { existsSync, mkdirSync } from "fs";
 import {
   getFfmpegPath,
@@ -253,7 +254,7 @@ export const testFfmpegBinary = async (loggers?: FfmpegLoggers): Promise<string>
     loggers?.debug?.("[FFmpeg Binary Test]", "✓ Binary available:", firstLine);
     return firstLine;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorMessage(err);
     loggers?.error?.("[FFmpeg Binary Test]", "✗ Binary test failed:", msg);
     throw new Error(`ffmpeg binary not available or not functional: ${msg}`);
   }
