@@ -27,6 +27,7 @@ import { registerVoteCommand } from "./commands/vote";
 import { registerMarkerCommands } from "./commands/markers";
 import { registerTalkCommand } from "./commands/talk";
 import { applyCookiesSetting } from "./services/ytdlp-cookies";
+import { setFfmpegPathOverride } from "./stream/ffmpeg-utils";
 
 import { DEFAULT_SETTINGS, PLUGIN_NAME } from "./utils/constants";
 import type { UnloadPluginContext } from "@sharkord/plugin-sdk";
@@ -177,9 +178,9 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     // host DB is simply ignored.
     {
       key: "githubToken",
-      name: "GitHub Token (for bug reports)",
+      name: "GitHub-Token (fuer Bugreports)",
       type: "string",
-      description: 'Token used by /vid-bug-report to file an issue. A fine-grained token with the "Issues" write permission on the repository is enough. Leave empty to disable bug reporting from chat.',
+      description: 'Token fuer /vid-bugreport: legt Issues an. Ein fein granuliertes Token mit Schreibrecht "Issues" auf dem Repository genuegt. Leer lassen, um Bugreports aus dem Chat zu deaktivieren.',
       defaultValue: "",
     },
     {
@@ -203,6 +204,20 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
       description:
         "Cookies fuer yt-dlp direkt in den Einstellungen pflegen statt eine Datei auf dem Server zu ersetzen. Entweder ein Netscape-Export (mehrzeilig oder mit \\n) oder die Cookie-Zeile aus den Browser-DevTools ('name=value; anderes=value') - wird automatisch nach Netscape fuer .youtube.com umgewandelt. Leer = aus (dann greift die Datei auf dem Server). /vid-cookies clear loescht die Datei.",
       defaultValue: "",
+    },
+    {
+      key: "ffmpegPath",
+      name: "ffmpeg-Pfad (Override)",
+      type: "string",
+      description: "Optionaler fester Pfad zu ffmpeg. Leer = automatisch: vom Plugin installiertes bin/ffmpeg, dann FFMPEG_PATH, dann PATH.",
+      defaultValue: "",
+    },
+    {
+      key: "ffmpegTimeoutMin",
+      name: "Download-Timeout (Minuten)",
+      type: "number",
+      description: "Maximale Wartezeit pro Download in /vid-install-deps. Werte ausserhalb 1-60 fallen auf 10 zurueck.",
+      defaultValue: 10,
     },
     {
       key: "dependencyInstall",
@@ -250,6 +265,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     if (!applied.ok) ctx.logger.error(`[Vid With Friends] YouTube-Cookies aus den Einstellungen ungueltig: ${applied.error}`);
     else if (applied.entries > 0) ctx.logger.log(`[Vid With Friends] YouTube-Cookies aus den Einstellungen aktiv (${applied.entries} Eintraege)`);
   }
+  setFfmpegPathOverride(resolveEffectiveSettings(ctx).ffmpegPath);
   // REQ-018-C: the configured default volume applies to channels that have not
   // set an explicit volume yet.
   sc.setDefaultVolume(resolveEffectiveSettings(ctx).defaultVolume);
@@ -377,6 +393,7 @@ export const onLoad = async (ctx: PluginContext): Promise<void> => {
     const overrides = extractRuntimeSettingOverrides(payload);
     setRuntimeSettingsOverrides({ ...runtimeSettingsOverrides, ...overrides });
     sc.setDefaultVolume(resolveEffectiveSettings(ctx).defaultVolume);
+    if (overrides.ffmpegPath !== undefined) setFfmpegPathOverride(overrides.ffmpegPath);
     if (overrides.youtubeCookies !== undefined) {
       const applied = applyCookiesSetting(overrides.youtubeCookies);
       if (!applied.ok) ctx.logger.error(`[Vid With Friends] YouTube-Cookies aus den Einstellungen ungueltig: ${applied.error}`);

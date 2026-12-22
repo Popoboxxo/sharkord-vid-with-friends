@@ -11,6 +11,14 @@ import { existsSync } from "fs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+let ffmpegPathOverride: string | undefined;
+
+/** Explicit path from the plugin setting `ffmpegPath` (empty clears the override). */
+export const setFfmpegPathOverride = (value: string | undefined): void => {
+  const trimmed = (value ?? "").trim();
+  ffmpegPathOverride = trimmed.length > 0 ? trimmed : undefined;
+};
+
 /** Get the platform-appropriate ffmpeg binary name. */
 export const getFfmpegBinaryName = (): string =>
   process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
@@ -36,6 +44,7 @@ const getPluginBinCandidates = (): string[] => {
 
 /** Get the full path to the ffmpeg binary in the plugin's bin/ directory. */
 export const getFfmpegPath = (): string => {
+  if (ffmpegPathOverride) return ffmpegPathOverride;
   const envOverride = process.env["FFMPEG_PATH"];
   if (typeof envOverride === "string" && envOverride.trim().length > 0) {
     return envOverride.trim();

@@ -10,6 +10,7 @@
 import { readFileSync, existsSync } from "fs";
 import path from "path";
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
+import { ADMIN_ONLY_MESSAGE, ADMIN_PERMISSION, isPluginAdmin } from "../utils/permissions";
 
 const GITHUB_REPO = "popoboxxo/sharkord-vid-with-friends";
 const GITHUB_API = "https://api.github.com";
@@ -23,10 +24,12 @@ type PluginContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
+      requires?: string;
       args?: TCommandArg[];
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
+  permissions?: { userCan?: (userId: number, permission: unknown) => Promise<boolean> };
   logger: {
     log: (...args: unknown[]) => void;
     error: (...args: unknown[]) => void;
@@ -173,6 +176,7 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
   ctx.commands.register<{ description: string }>({
     name: "vid-bugreport",
     description: "Report a bug — creates an anonymized GitHub issue",
+    requires: ADMIN_PERMISSION,
     args: [
       {
         name: "description",
@@ -181,7 +185,8 @@ export const registerBugReportCommand = (ctx: PluginContextLike): void => {
         required: true,
       },
     ],
-    executes: async (_invoker, args) => {
+    executes: async (invoker, args) => {
+      if (!(await isPluginAdmin(ctx, invoker.userId))) return ADMIN_ONLY_MESSAGE;
       const description = args.description?.trim();
       if (!description) {
         throw new Error("Please describe the problem: /vid-bugreport <description>");

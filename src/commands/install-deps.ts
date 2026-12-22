@@ -5,6 +5,7 @@
  */
 import type { TInvokerContext } from "@sharkord/plugin-sdk";
 import { installAllDependencies, isInstallArmed } from "../services/dependency-install";
+import { ADMIN_ONLY_MESSAGE, ADMIN_PERMISSION, isPluginAdmin } from "../utils/permissions";
 
 type SettingsLike = { get: (key: string) => unknown; set: (key: string, value: string) => void };
 
@@ -15,6 +16,8 @@ type ContextLike = {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
+      requires?: string;
+      ephemeral?: boolean;
       args?: Array<{ name: string; description?: string; type: "string" | "number"; required?: boolean }>;
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
@@ -33,9 +36,10 @@ export const registerInstallDepsCommand = (ctx: ContextLike, settings: SettingsL
   ctx.commands.register<Record<string, never>>({
     name: "vid-install-deps",
     description: "Install ffmpeg and yt-dlp into the plugin data directory after checking URL, SHA-256 and version (admin).",
+    requires: ADMIN_PERMISSION,
+    ephemeral: true,
     executes: async (invoker) => {
-      const allowed = await ctx.permissions.userCan(Number(invoker.userId), "MANAGE_PLUGINS");
-      if (!allowed) return "You do not have access to this command.";
+      if (!(await isPluginAdmin(ctx, invoker.userId))) return ADMIN_ONLY_MESSAGE;
       if (!isInstallArmed(settings.get("dependencyInstall"))) return INSTALL_GATE_HELP;
 
       const result = await installAllDependencies({
@@ -45,6 +49,7 @@ export const registerInstallDepsCommand = (ctx: ContextLike, settings: SettingsL
         ytDlpUrl: String(settings.get("ytDlpDownloadUrl") ?? ""),
         ytDlpSha256: String(settings.get("ytDlpDownloadSha256") ?? ""),
         fetchImpl: ctx.fetchImpl,
+        timeoutMs: Math.max(1, Math.min(60, Number(settings.get("ffmpegTimeoutMin") ?? 10) || 10)) * 60_000,
       });
       if (result.ok) {
         try {

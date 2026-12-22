@@ -9,16 +9,19 @@
 import path from "path";
 import { readdirSync, statSync } from "fs";
 import type { TCommandArg, TInvokerContext } from "@sharkord/plugin-sdk";
+import { ADMIN_ONLY_MESSAGE, ADMIN_PERMISSION, isPluginAdmin } from "../utils/permissions";
 
 type PluginContextLike = {
   commands: {
     register: <TArgs = void>(command: {
       name: string;
       description?: string;
+      requires?: string;
       args?: TCommandArg[];
       executes: (invoker: TInvokerContext, args: TArgs) => Promise<unknown>;
     }) => void;
   };
+  permissions?: { userCan?: (userId: number, permission: unknown) => Promise<boolean> };
   logger: {
     log: (...args: unknown[]) => void;
     error: (...args: unknown[]) => void;
@@ -30,8 +33,10 @@ export const registerDebugCacheCommand = (ctx: PluginContextLike): void => {
   ctx.commands.register<Record<string, never>>({
     name: "vid-debug-cache",
     description: "List debug cache files (video/audio) for inspection",
+    requires: ADMIN_PERMISSION,
     args: [],
-    executes: async (_invoker, _args) => {
+    executes: async (invoker, _args) => {
+      if (!(await isPluginAdmin(ctx, invoker.userId))) return ADMIN_ONLY_MESSAGE;
       const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
       const cacheDir = path.join(homeDir, ".config", "sharkord", "vid-with-friends-cache");
 
