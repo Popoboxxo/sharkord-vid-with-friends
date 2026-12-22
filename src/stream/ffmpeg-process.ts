@@ -3,7 +3,7 @@
  */
 
 import path from "path";
-import { mkdirSync } from "fs";
+import { existsSync, mkdirSync } from "fs";
 import {
   getFfmpegPath,
   shouldWaitForDownloadComplete,
@@ -57,7 +57,7 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   const tempExtension = inferTempExtension(streamType, preferredFormatId, progressiveMode);
   // Shared input (audio reuses the video download): no own download, no own
   // temp file - the input is whatever path the shared promise resolves to.
-  const sharedInput = sharedInputFrom
+  let sharedInput = sharedInputFrom
     ? ((await raceWithAbort(sharedInputFrom, signal)) ?? null)
     : null;
   const tempFilePath = useDirectVideoInput || sharedInput
@@ -68,7 +68,6 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
   const cleanup = (): void => cleanupTempFile(tempFilePath, debugEnabled, tag, loggers);
 
   const ytDlpState = createYtDlpState();
-  onDownloadDone?.(ytDlpState.exit as Promise<number | null>);
 
   // A seek (or a live volume change) restarts the pipeline; a completed
   // download from the same item is reused instead of downloading from 0 again.
@@ -94,6 +93,11 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
 
     loggers.log(`[Phase] DOWNLOADING — yt-dlp pipe started on temp file: ${path.basename(tempFilePath)}`);
     onPhaseChange?.("DOWNLOADING");
+    // Only now is `exit` a real promise (createYtDlpState starts with null).
+    onDownloadDone?.(ytDlpState.exit as Promise<number | null>);
+  }
+  if (reusedFromCache || sharedInput || useDirectVideoInput || !tempFilePath) {
+    onDownloadDone?.(Promise.resolve(0));
   }
 
   loggers.log(`[${tag}]`, `[RTP Config] PT=${payloadType}, SSRC=${ssrc}, dest=rtp://${rtpHost}:${rtpPort}`);
@@ -108,6 +112,14 @@ export const spawnFfmpeg = async (options: SpawnFfmpegOptions): Promise<SpawnedP
           throw new Error(`${tag}: shared download failed — exit ${sharedCode}`);
         }
       }
+      if (!existsSync(sharedInput)) {
+        // A completed download is moved into the completed-cache on exit 0,
+        // so the video temp path may be gone by now.
+        const cached = lookupCompletedDownload(downloadCacheKey("video", videoId, preferredFormatId))
+          ?? lookupCompletedDownload(downloadCacheKey("video", videoId, undefined));
+        if (cached) sharedInput = cached;
+      }
+      loggers.log(`[${tag}]`, `Shared input ready: ${path.basename(sharedInput)}`);
       notifyReadyForSyncStart?.();
     } else if (reusedFromCache) {
       notifyReadyForSyncStart?.();
