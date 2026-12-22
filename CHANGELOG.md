@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-22
+
+### Fixed
+
+- **Stale progress of a replaced pipeline no longer moves the position**: a
+  seek to 30 s showed 43 s because the old ffmpeg delivered one more progress
+  tick after the position was set; progress callbacks now only act while
+  their pipeline token is current (every start and every cancel bumps it).
+- **Seek from the keyboard sends whole seconds**: the displayed position is
+  interpolated between polls (20 → 20.001), so ArrowRight sent 25.001; `seekTo`
+  rounds the target (the UI test flaked under load).
+- Harness/SPEC: `/vid-queue` only shows the queue — queueing while playing is
+  `/vid-watch` (REQ-004); the queue check adds via `/vid-watch` and removes the
+  queued position 2.
+
 ## [0.5.9] - 2026-12-22
 
 ### Fixed

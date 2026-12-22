@@ -37,10 +37,18 @@ beforeEach(() => {
 });
 afterEach(() => mock.uninstall());
 
-/** Flush the mount-time vid:state poll + React re-render. */
+/**
+ * Flush the mount-time vid:state poll + React re-render.
+ *
+ * Two microtask ticks were enough on an idle machine but not under load: the
+ * poll chains resolve over a macrotask there, so the keyboard tests saw a
+ * surface that had not rendered its controls yet (flaky under the full suite).
+ */
 async function flush() {
   await act(async () => {
     await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     await Promise.resolve();
   });
 }
@@ -324,7 +332,22 @@ describe("QueueManager (full_screen) — control surface", () => {
     render(<QueueManager />);
     await flush();
 
-    const title = screen.getByText("Never Gonna Give You Up");
+    const title = await screen.findByText("Never Gonna Give You Up");
+    await act(async () => {
+      fireEvent.keyDown(title, { key: "ArrowRight" });
+    });
+    expect(mock.actionCalls.find((c) => c.name === "vid:control")?.payload).toEqual({ op: "seek", value: 25 });
+  });
+
+  test("ArrowRight rounds an interpolated position before seeking", async () => {
+    // The surface interpolates the position between polls (20 → 20.001): a
+    // seek payload must stay whole seconds, not carry float noise.
+    mock.onAction("vid:state", () => ({ ...PLAYING, position: 20.001, duration: 213 }));
+    mock.onAction("vid:control", () => undefined);
+    render(<QueueManager />);
+    await flush();
+
+    const title = await screen.findByText("Never Gonna Give You Up");
     await act(async () => {
       fireEvent.keyDown(title, { key: "ArrowRight" });
     });

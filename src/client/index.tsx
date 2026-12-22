@@ -433,7 +433,10 @@ function PlayerControls({
   const duration = state.duration || state.nowPlaying?.duration || 0;
 
   const seekTo = (seconds: number) => {
-    const target = duration > 0 ? Math.min(duration, Math.max(0, seconds)) : Math.max(0, seconds);
+    // The displayed position is interpolated between polls (20 → 20.001), so
+    // arrow-key seeks must round: the control payload is a whole-second value.
+    const whole = Math.round(seconds);
+    const target = duration > 0 ? Math.min(duration, Math.max(0, whole)) : Math.max(0, whole);
     void control("seek", refresh, target);
   };
 

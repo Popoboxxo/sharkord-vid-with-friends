@@ -45,8 +45,27 @@ import { markHlsEnded, openHlsDir } from "../stream/hls-serving";
 /** In-flight stream starts per channel (aborted by stop / new start / voice close). */
 const pendingStarts = new Map<number, AbortController>();
 
+/**
+ * Which pipeline is the current one per channel.
+ *
+ * A seek or a resync replaces the pipeline; the replaced ffmpeg processes can
+ * still deliver a progress tick before they die. Those stale ticks were added
+ * to the *new* position base (seek to 30 showed 43 = 30 + last old tick).
+ * Every start and every cancel bumps the token, and progress callbacks only
+ * act while their token is still current.
+ */
+const pipelineTokens = new Map<number, number>();
+
+const bumpPipelineToken = (channelId: number): number => {
+  const token = (pipelineTokens.get(channelId) ?? 0) + 1;
+  pipelineTokens.set(channelId, token);
+  return token;
+};
+
 /** Abort a start that is still resolving, downloading or waiting for sync. */
 export const cancelPendingStart = (channelId: number): void => {
+  // Stale progress of the old pipeline must not touch the position any more.
+  bumpPipelineToken(channelId);
   const controller = pendingStarts.get(channelId);
   if (!controller) return;
   pendingStarts.delete(channelId);
@@ -91,6 +110,7 @@ export const startStream = async (
     ctx.logger.log(`[stream:${channelId}] Starting RTP stream: ${item.title}`);
     // A new start supersedes any start that is still in preparation.
     cancelPendingStart(channelId);
+    const pipelineToken = bumpPipelineToken(channelId);
     const startController = new AbortController();
     pendingStarts.set(channelId, startController);
     const signal = startController.signal;
@@ -231,6 +251,7 @@ export const startStream = async (
       onDownloadDone: (done) => { void done.then((code) => resolveVideoDownload(code ?? null), () => resolveVideoDownload(null)); },
       onPhaseChange: (phase) => phaseCallbackRef.fn?.(phase),
       onProgressTimeSeconds: (seconds) => {
+        if (pipelineTokens.get(channelId) !== pipelineToken) return;
         sync.videoProgressSeconds = seconds;
         sync.videoProgressUpdatedAtMs = Date.now();
         syncController.reportProgress(channelId, seconds);
@@ -274,6 +295,7 @@ export const startStream = async (
       waitForSyncStartSignal: syncStartSignal,
       startOffsetSeconds,
       onProgressTimeSeconds: (seconds) => {
+        if (pipelineTokens.get(channelId) !== pipelineToken) return;
         sync.audioProgressSeconds = seconds;
         sync.audioProgressUpdatedAtMs = Date.now();
         collectDriftSample(ctx, sync);
