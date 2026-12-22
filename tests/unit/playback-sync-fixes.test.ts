@@ -183,3 +183,39 @@ describe("isInitialBufferReady — short clips", () => {
     expect(isInitialBufferReady(0, 10_000_000, 0)).toBe(false);
   });
 });
+
+describe("pause/resume freezes the ffmpeg pipelines (REQ-013)", () => {
+  it("sends SIGSTOP on pause and SIGCONT on resume, before the producers resume", async () => {
+    const { StreamManager } = await import("../../src/stream/stream-manager");
+    const signals: string[] = [];
+    const producerCalls: string[] = [];
+    const fakeProcess = {
+      process: { kill: (signal?: string) => signals.push(String(signal)) },
+      kill: () => signals.push("helper-kill"),
+      getLastPtsSeconds: () => 0,
+    };
+    const fakeProducer = {
+      pause: () => producerCalls.push("pause"),
+      resume: () => producerCalls.push("resume"),
+      close: () => {},
+    };
+    const manager = new StreamManager();
+    manager.setActive(1, {
+      audioTransport: {} as never,
+      videoTransport: {} as never,
+      audioProducer: fakeProducer as never,
+      videoProducer: fakeProducer as never,
+      videoProcess: fakeProcess as never,
+      audioProcess: fakeProcess as never,
+      streamHandle: null,
+      router: {} as never,
+    });
+
+    expect(manager.pauseChannelStream(1)).toBe(true);
+    expect(signals).toEqual(["SIGSTOP", "SIGSTOP"]);
+
+    expect(manager.resumeChannelStream(1)).toBe(true);
+    expect(signals).toEqual(["SIGSTOP", "SIGSTOP", "SIGCONT", "SIGCONT"]);
+    expect(producerCalls).toEqual(["pause", "pause", "resume", "resume"]);
+  });
+});

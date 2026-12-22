@@ -27,8 +27,6 @@ measured and corrected per stream (see "Synchronisation" below).
 
 ## Known Issues & Limitations (Alpha)
 
-- **Pause/resume** pauses the RTP producers, not the ffmpeg pipeline: the video
-  jumps ahead by the paused duration when resumed
 - **Seek** restarts the pipeline and downloads the item again (no byte-range or
   cache reuse yet)
 - **Volume control** changes take effect with the next video (the gain is baked

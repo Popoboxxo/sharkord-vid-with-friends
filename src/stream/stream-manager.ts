@@ -57,7 +57,14 @@ export class StreamManager {
     resources.cleanupHooks.push(hook);
   }
 
-  /** Pause active RTP stream for a channel (REQ-013). */
+  /**
+   * Pause active RTP stream for a channel (REQ-013).
+   *
+   * Pausing the producers only stops RTP forwarding: the ffmpeg pipelines would
+   * keep reading at 1x and the video would jump ahead by the paused duration on
+   * resume. The processes are frozen as well (SIGSTOP), so position, progress
+   * and content stay where they were.
+   */
   pauseChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
     if (!resources) return false;
@@ -65,6 +72,8 @@ export class StreamManager {
       resources.audioProducer.pause?.();
       resources.videoProducer.pause?.();
     } catch { /* ignore */ }
+    this.signalProcess(resources.videoProcess, "SIGSTOP");
+    this.signalProcess(resources.audioProcess, "SIGSTOP");
     return true;
   }
 
@@ -72,11 +81,19 @@ export class StreamManager {
   resumeChannelStream(channelId: number): boolean {
     const resources = this.activeStreams.get(channelId);
     if (!resources) return false;
+    this.signalProcess(resources.videoProcess, "SIGCONT");
+    this.signalProcess(resources.audioProcess, "SIGCONT");
     try {
       resources.audioProducer.resume?.();
       resources.videoProducer.resume?.();
     } catch { /* ignore */ }
     return true;
+  }
+
+  private signalProcess(process: ChannelStreamResources["videoProcess"], signal: "SIGSTOP" | "SIGCONT"): void {
+    try {
+      process?.process?.kill?.(signal);
+    } catch { /* process may already be gone */ }
   }
 
   /**

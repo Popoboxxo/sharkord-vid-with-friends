@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Pause actually pauses**: `pause`/`resume` now freeze the ffmpeg pipelines
+  (SIGSTOP/SIGCONT) in addition to the RTP producers, so the video no longer
+  jumps ahead by the paused duration; teardown sends SIGCONT before SIGTERM so a
+  frozen process can exit.
 - **Short videos failed to start**: the progressive buffer wait demanded 10 MB
   (video) / 100 KB (audio) and ignored a finished download, so clips below the
   threshold timed out after 30 s. A finished download now counts as ready.
