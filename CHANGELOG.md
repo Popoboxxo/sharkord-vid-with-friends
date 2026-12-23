@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.15] - 2026-12-23
+
+### Changed
+
+- Release-Härtung: README/DEPENDENCIES-Doku + Doc-Guard-Test; getrackter `node_modules`-Symlink entfernt; `SeekBar`-Scrubber in der Player-UI bestätigt (`vid:control` seek, Clamp auf [0, Dauer]).
+
 ## [0.5.14] - 2026-12-22
 
 ### Changed
