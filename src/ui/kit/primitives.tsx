@@ -91,11 +91,15 @@ export function Button({
   onClick,
   variant = "primary",
   disabled,
+  title,
+  ariaLabel,
 }: {
   children?: ReactNode;
   onClick?: () => void;
   variant?: "primary" | "ghost" | "danger";
   disabled?: boolean;
+  title?: string;
+  ariaLabel?: string;
 }) {
   const styles: Record<string, CSSProperties> = {
     primary: { backgroundColor: tokens.accent, color: "#06231f", border: "none" },
@@ -106,6 +110,8 @@ export function Button({
     <button
       onClick={onClick}
       disabled={disabled}
+      title={title}
+      aria-label={ariaLabel}
       style={{
         ...styles[variant],
         padding: "6px 12px",
