@@ -99,28 +99,18 @@ describe("QueueCard (home_screen)", () => {
 });
 
 describe("WatchButton (chat_actions)", () => {
-  test("sends /vid-watch <url> to the selected channel via the prompted URL", async () => {
-    const origPrompt = window.prompt;
-    window.prompt = bunMock(() => "https://youtu.be/abc");
-    try {
-      render(<WatchButton />);
-      await act(async () => screen.getByTitle(/Watch a YouTube video/).click());
-      expect(mock.sentMessages).toEqual([{ channelId: 5, content: "/vid-watch https://youtu.be/abc" }]);
-    } finally {
-      window.prompt = origPrompt;
-    }
+  test("sends /vid-watch <url> via the inline form", async () => {
+    render(<WatchButton />);
+    const input = screen.getByLabelText("YouTube URL or search query");
+    await act(async () => fireEvent.change(input, { target: { value: "https://youtu.be/abc" } }));
+    await act(async () => screen.getByRole("button", { name: /Add video/ }).click());
+    expect(mock.sentMessages).toEqual([{ channelId: 5, content: "/vid-watch https://youtu.be/abc" }]);
   });
 
-  test("sends nothing when the prompt is cancelled", async () => {
-    const origPrompt = window.prompt;
-    window.prompt = bunMock(() => null);
-    try {
-      render(<WatchButton />);
-      await act(async () => screen.getByTitle(/Watch a YouTube video/).click());
-      expect(mock.sentMessages).toEqual([]);
-    } finally {
-      window.prompt = origPrompt;
-    }
+  test("submit stays disabled until a query is entered", async () => {
+    render(<WatchButton />);
+    expect((screen.getByRole("button", { name: /Add video/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(mock.sentMessages).toEqual([]);
   });
 });
 
@@ -152,6 +142,15 @@ describe("QueueManager (full_screen)", () => {
     } finally {
       window.confirm = origConfirm;
     }
+  });
+
+  test("host can remove an upcoming track via vid:control { op: remove }", async () => {
+    mock.onAction("vid:state", () => PLAYING);
+    mock.onAction("vid:control", () => undefined);
+    render(<QueueManager />);
+    await flush();
+    await act(async () => screen.getByLabelText("Remove Song B from the queue").click());
+    expect(mock.actionCalls.find((c) => c.name === "vid:control")?.payload).toEqual({ op: "remove", value: 2 });
   });
 
   test("shows empty-queue message when idle", async () => {
@@ -290,23 +289,19 @@ describe("QueueManager (full_screen) — control surface", () => {
     expect((screen.getByLabelText("Playback volume") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText("Seek") as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByLabelText("More playback actions")).toBeNull();
-    // Instead: a way to participate by recommending a video.
-    expect(screen.getByRole("button", { name: /Recommend a video/ })).toBeDefined();
+    // Instead: a way to participate by recommending a video via the inline form.
+    expect(screen.getByRole("button", { name: /Add video/ })).toBeDefined();
   });
 
-  test("non-host 'Recommend a video' posts /vid-watch to the selected channel", async () => {
+  test("non-host inline form posts /vid-watch to the selected channel", async () => {
     mock = { ...mock, ...installMockStore({ selectedChannelId: 5, ownUserId: 2 }) };
     mock.onAction("vid:state", () => PLAYING);
-    const origPrompt = window.prompt;
-    window.prompt = bunMock(() => "https://youtu.be/xyz");
-    try {
-      render(<QueueManager />);
-      await flush();
-      await act(async () => screen.getByRole("button", { name: /Recommend a video/ }).click());
-      expect(mock.sentMessages).toEqual([{ channelId: 5, content: "/vid-watch https://youtu.be/xyz" }]);
-    } finally {
-      window.prompt = origPrompt;
-    }
+    render(<QueueManager />);
+    await flush();
+    const input = screen.getByLabelText("YouTube URL or search query");
+    await act(async () => fireEvent.change(input, { target: { value: "https://youtu.be/xyz" } }));
+    await act(async () => screen.getByRole("button", { name: /Add video/ }).click());
+    expect(mock.sentMessages).toEqual([{ channelId: 5, content: "/vid-watch https://youtu.be/xyz" }]);
   });
 
   test("Space toggles pause for the host but TAB is never intercepted", async () => {
@@ -360,7 +355,8 @@ describe("QueueManager (full_screen) — control surface", () => {
     await flush();
 
     expect(screen.getByText("Nothing playing in this channel.")).toBeDefined();
-    expect(screen.getByRole("button", { name: /Watch a video/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Add video/ })).toBeDefined();
+    expect(screen.getByLabelText("YouTube URL or search query")).toBeDefined();
     // No empty scrubber/control row when nothing runs.
     expect(screen.queryByLabelText("Seek")).toBeNull();
   });

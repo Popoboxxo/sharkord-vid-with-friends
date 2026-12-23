@@ -39,7 +39,7 @@ type PlaybackState = {
   showStats?: boolean;
 };
 
-type ControlOp = "pause" | "resume" | "skip" | "stop" | "volume" | "seek";
+type ControlOp = "pause" | "resume" | "skip" | "stop" | "volume" | "seek" | "remove";
 
 const EMPTY: PlaybackState = {
   nowPlaying: null,
@@ -164,14 +164,40 @@ function formatDuration(seconds: number): string {
   return formatTime(seconds);
 }
 
-/** Ask for a URL and post it as /vid-watch — the same path a typed command takes. */
-function startWatchDialog() {
-  if (typeof window === "undefined") return;
-  const url = window.prompt("YouTube URL or search query:");
-  if (!url) return;
-  const store = getStore();
-  const channelId = store?.getState().selectedChannelId;
-  if (store && channelId != null) void store.actions.sendMessage(channelId, `/vid-watch ${url}`);
+/** Inline watch form — replaces the native prompt() dialog. */
+function WatchForm({ compact }: { compact?: boolean }) {
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const canSubmit = query.trim().length > 0;
+  const submit = () => {
+    const value = query.trim();
+    if (!value) return;
+    const store = getStore();
+    const channelId = store?.getState().selectedChannelId;
+    if (!store || channelId == null) {
+      setError("Join a voice channel first, then add a video.");
+      return;
+    }
+    setError("");
+    void store.actions.sendMessage(channelId, `/vid-watch ${value}`);
+    setQuery("");
+  };
+  return (
+    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+      <input
+        type="text"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="YouTube URL or search query"
+        aria-label="YouTube URL or search query"
+        style={{ flex: compact ? "none" : 1, minWidth: "180px", padding: "6px 10px", borderRadius: tokens.radiusButton, border: `1px solid ${tokens.border}`, background: "none", color: tokens.text }}
+      />
+      <Button variant="primary" disabled={!canSubmit} title={canSubmit ? "Add video to the queue" : "Enter a YouTube URL or search query first"} ariaLabel={canSubmit ? "Add video to the queue" : "Add video (enter a query first)"} onClick={submit}>
+        Add video
+      </Button>
+      {error ? <span role="alert" style={{ fontSize: tokens.fontSm, color: tokens.danger }}>{error}</span> : null}
+    </div>
+  );
 }
 
 /** Host pill: who owns the controls right now. */
@@ -461,9 +487,7 @@ function PlayerControls({
     return (
       <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <span style={{ color: tokens.textMuted, fontSize: tokens.fontSm }}>Nothing playing in this channel.</span>
-        <Button variant="ghost" onClick={startWatchDialog}>
-          {ICON} Watch a video
-        </Button>
+        <WatchForm />
       </div>
     );
   }
@@ -488,6 +512,8 @@ function PlayerControls({
         <Button
           variant="primary"
           disabled={!isHost}
+          title={isHost ? (state.isPaused ? "Resume playback" : "Pause playback") : "Only the host can control playback"}
+          ariaLabel={state.isPaused ? "Resume playback" : "Pause playback"}
           onClick={() => void control(state.isPaused ? "resume" : "pause", refresh)}
         >
           {state.isPaused ? "▶ Play" : "⏸ Pause"}
@@ -508,9 +534,7 @@ function PlayerControls({
             ]}
           />
         ) : (
-          <Button variant="ghost" onClick={startWatchDialog}>
-            Recommend a video
-          </Button>
+          <WatchForm />
         )}
 
         <div style={{ marginLeft: "auto" }}>
@@ -584,7 +608,7 @@ function QueueCard() {
 
 /** CHAT_ACTIONS — quick watch entry point. */
 function WatchButton() {
-  return <IconButton icon={ICON} title="Watch a YouTube video together (/vid-watch <url>)" onClick={startWatchDialog} />;
+  return <WatchForm compact />;
 }
 
 /** FULL_SCREEN — the player panel: the stage, controls, queue. */
@@ -614,7 +638,29 @@ function QueueManager() {
       </Card>
 
       <Card title={`Up Next (${queued})`}>
-        <List items={s.upcoming.slice(0, 8).map((t, i) => <span key={i}>{t}</span>)} empty="Queue is empty." />
+        {s.upcoming.length === 0 ? (
+          <p style={{ margin: 0, fontSize: tokens.fontSm, color: tokens.textMuted }}>Queue is empty.</p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {s.upcoming.slice(0, 8).map((t, i) => (
+              <div key={i} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t}</span>
+                {isHost && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${t} from the queue`}
+                    title="Remove from queue"
+                    disabled={!isHost}
+                    onClick={() => void control("remove", refresh, i + 2)}
+                    style={{ background: "none", border: `1px solid ${tokens.border}`, borderRadius: tokens.radiusButton, color: tokens.danger, cursor: "pointer", padding: "4px 8px", fontSize: tokens.fontSm }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     </Panel>
   );

@@ -209,6 +209,13 @@ ctx.actions.register({
           syncController.setPaused(ch, false);
           break;
         case "skip": await syncController.skip(ch); break;
+        case "remove": {
+          const raw = Number(p?.value);
+          if (!Number.isFinite(raw) || raw < 2) return { error: "invalid_value", value: p?.value };
+          const removed = queueManager.remove(ch, Math.round(raw));
+          if (!removed) return { error: "invalid_position", value: p?.value };
+          break;
+        }
         case "stop":
           // Destructive: tear the pipeline down as well, not just the queue state.
           streamManager.cleanup(ch);
